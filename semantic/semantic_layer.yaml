@@ -1,0 +1,497 @@
+database:
+  name: olist
+  dialect: postgresql
+  description: >
+    Orders from Olist, a Brazilian e-commerce marketplace that connects small
+    sellers to customers. Covers customers, orders, items, payments, reviews,
+    products, sellers and locations.
+  currency: BRL (Brazilian real)
+  data_period: 2016-09 to 2018-10
+  notes:
+    - All money values are in BRL.
+    - Use orders.order_purchase_timestamp as "the order date" unless the question says otherwise.
+    - IDs are anonymised 32-character hex strings; never show them as names.
+
+tables:
+  - name: customers
+    description: Customer record attached to each order.
+    grain: One row per order-customer link (each order has its own customer_id).
+    primary_key: [customer_id]
+    columns:
+      - name: customer_id
+        type: VARCHAR(32)
+        description: Customer key for one order. Not a person identifier.
+        nullable: false
+      - name: customer_unique_id
+        type: VARCHAR(32)
+        description: Identifies the real person across orders. Use this to count customers.
+        nullable: false
+        synonyms: [customer, buyer, shopper, client, user]
+      - name: customer_zip_code_prefix
+        type: VARCHAR(5)
+        description: First 5 digits of the customer's postal code.
+        nullable: false
+      - name: customer_city
+        type: VARCHAR(100)
+        description: Customer city, lowercase, may lack accents.
+        nullable: false
+      - name: customer_state
+        type: CHAR(2)
+        description: Brazilian state code, e.g. SP, RJ, MG.
+        nullable: false
+        synonyms: [state, region]
+
+  - name: sellers
+    description: Sellers who sell products on the marketplace.
+    grain: One row per seller.
+    primary_key: [seller_id]
+    columns:
+      - name: seller_id
+        type: VARCHAR(32)
+        description: Unique seller identifier.
+        nullable: false
+        synonyms: [seller, vendor, merchant, supplier]
+      - name: seller_zip_code_prefix
+        type: VARCHAR(5)
+        description: First 5 digits of the seller's postal code.
+        nullable: false
+      - name: seller_city
+        type: VARCHAR(100)
+        description: Seller city, lowercase, may lack accents.
+        nullable: false
+      - name: seller_state
+        type: CHAR(2)
+        description: Brazilian state code of the seller.
+        nullable: false
+
+  - name: category_translation
+    description: Maps Portuguese product category names to English.
+    grain: One row per product category.
+    primary_key: [product_category_name]
+    columns:
+      - name: product_category_name
+        type: VARCHAR(100)
+        description: Category name in Portuguese (as used in products).
+        nullable: false
+      - name: product_category_name_english
+        type: VARCHAR(100)
+        description: Category name in English, snake_case (e.g. health_beauty). Use this when showing categories.
+        nullable: false
+        synonyms: [category, product category, product type, department]
+
+  - name: geolocation
+    description: Approximate location of each postal-code prefix.
+    grain: One row per zip code prefix (deduplicated; coordinates averaged).
+    primary_key: [zip_code_prefix]
+    columns:
+      - name: zip_code_prefix
+        type: VARCHAR(5)
+        description: First 5 digits of a postal code.
+        nullable: false
+      - name: latitude
+        type: DOUBLE PRECISION
+        description: Average latitude of the prefix.
+        unit: degrees
+        nullable: false
+      - name: longitude
+        type: DOUBLE PRECISION
+        description: Average longitude of the prefix.
+        unit: degrees
+        nullable: false
+      - name: city
+        type: VARCHAR(100)
+        description: Most common city name for the prefix.
+        nullable: false
+      - name: state
+        type: CHAR(2)
+        description: Most common state code for the prefix.
+        nullable: false
+
+  - name: products
+    description: Product catalogue. Product names are not available (anonymised).
+    grain: One row per product.
+    primary_key: [product_id]
+    columns:
+      - name: product_id
+        type: VARCHAR(32)
+        description: Unique product identifier.
+        nullable: false
+        synonyms: [product, item, sku]
+      - name: product_category_name
+        type: VARCHAR(100)
+        description: Category in Portuguese. Join category_translation for English.
+        nullable: true
+        null_meaning: Category unknown (610 products). Show as 'unknown'.
+      - name: product_name_length
+        type: INTEGER
+        description: Number of characters in the product name.
+        unit: characters
+        nullable: true
+        null_meaning: Not recorded.
+      - name: product_description_length
+        type: INTEGER
+        description: Number of characters in the product description.
+        unit: characters
+        nullable: true
+        null_meaning: Not recorded.
+      - name: product_photos_qty
+        type: INTEGER
+        description: Number of photos on the product listing.
+        nullable: true
+        null_meaning: Not recorded.
+      - name: product_weight_g
+        type: INTEGER
+        description: Product weight.
+        unit: grams
+        nullable: true
+        null_meaning: Not recorded.
+      - name: product_length_cm
+        type: INTEGER
+        description: Package length.
+        unit: cm
+        nullable: true
+      - name: product_height_cm
+        type: INTEGER
+        description: Package height.
+        unit: cm
+        nullable: true
+      - name: product_width_cm
+        type: INTEGER
+        description: Package width.
+        unit: cm
+        nullable: true
+
+  - name: orders
+    description: Customer orders and their delivery timeline.
+    grain: One row per order.
+    primary_key: [order_id]
+    columns:
+      - name: order_id
+        type: VARCHAR(32)
+        description: Unique order identifier.
+        nullable: false
+        synonyms: [order, purchase, transaction]
+      - name: customer_id
+        type: VARCHAR(32)
+        description: Link to customers for this order.
+        nullable: false
+      - name: order_status
+        type: VARCHAR(20)
+        description: Current status of the order.
+        nullable: false
+        allowed_values: [created, approved, invoiced, processing, shipped, delivered, canceled, unavailable]
+        synonyms: [status, order state]
+      - name: order_purchase_timestamp
+        type: TIMESTAMP
+        description: When the customer placed the order. The default "order date".
+        nullable: false
+        synonyms: [order date, purchase date, date, when ordered]
+      - name: order_approved_at
+        type: TIMESTAMP
+        description: When payment was approved.
+        nullable: true
+        null_meaning: Payment not approved.
+      - name: order_delivered_carrier_date
+        type: TIMESTAMP
+        description: When the seller handed the order to the logistics carrier.
+        nullable: true
+        null_meaning: Not yet handed to carrier.
+        synonyms: [shipped date, dispatch date]
+      - name: order_delivered_customer_date
+        type: TIMESTAMP
+        description: When the order reached the customer.
+        nullable: true
+        null_meaning: Not delivered.
+        synonyms: [delivery date, delivered date]
+      - name: order_estimated_delivery_date
+        type: DATE
+        description: Delivery date promised to the customer at purchase.
+        nullable: false
+        synonyms: [promised date, expected delivery, ETA]
+
+  - name: order_items
+    description: Products bought in each order.
+    grain: One row per item within an order (an order can have many items).
+    primary_key: [order_id, order_item_id]
+    columns:
+      - name: order_id
+        type: VARCHAR(32)
+        description: Order this item belongs to.
+        nullable: false
+      - name: order_item_id
+        type: SMALLINT
+        description: Item sequence number within the order (1, 2, 3...). Not a quantity.
+        nullable: false
+      - name: product_id
+        type: VARCHAR(32)
+        description: Product bought.
+        nullable: false
+      - name: seller_id
+        type: VARCHAR(32)
+        description: Seller who sold this item.
+        nullable: false
+      - name: shipping_limit_date
+        type: TIMESTAMP
+        description: Deadline for the seller to hand the item to the carrier.
+        nullable: false
+      - name: price
+        type: NUMERIC(10,2)
+        description: Price of this item, excluding shipping.
+        unit: BRL
+        nullable: false
+        synonyms: [sales, item revenue, selling price, amount]
+      - name: freight_value
+        type: NUMERIC(10,2)
+        description: Shipping cost charged for this item. 0 means free shipping.
+        unit: BRL
+        nullable: false
+        synonyms: [shipping cost, delivery charge, freight]
+
+  - name: payments
+    description: How each order was paid.
+    grain: One row per payment method used in an order (an order can be split across methods).
+    primary_key: [order_id, payment_sequential]
+    columns:
+      - name: order_id
+        type: VARCHAR(32)
+        description: Order being paid.
+        nullable: false
+      - name: payment_sequential
+        type: SMALLINT
+        description: Sequence number of the payment within the order.
+        nullable: false
+      - name: payment_type
+        type: VARCHAR(20)
+        description: Payment method. boleto is a Brazilian bank payment slip.
+        nullable: false
+        allowed_values: [credit_card, boleto, voucher, debit_card, not_defined]
+        synonyms: [payment method, payment mode, how they paid]
+      - name: payment_installments
+        type: SMALLINT
+        description: Number of instalments chosen (mainly for credit cards).
+        nullable: false
+        synonyms: [installments, EMI]
+      - name: payment_value
+        type: NUMERIC(10,2)
+        description: Amount paid with this method. Includes freight and any instalment interest.
+        unit: BRL
+        nullable: false
+        synonyms: [amount paid, payment amount]
+
+  - name: reviews
+    description: Customer satisfaction reviews after delivery.
+    grain: One row per review per order (an order can have more than one review).
+    primary_key: [review_id, order_id]
+    columns:
+      - name: review_id
+        type: VARCHAR(32)
+        description: Review identifier (not unique on its own).
+        nullable: false
+      - name: order_id
+        type: VARCHAR(32)
+        description: Order being reviewed.
+        nullable: false
+      - name: review_score
+        type: SMALLINT
+        description: Customer rating from 1 (worst) to 5 (best).
+        nullable: false
+        allowed_values: [1, 2, 3, 4, 5]
+        synonyms: [rating, stars, satisfaction, score]
+      - name: review_comment_title
+        type: TEXT
+        description: Review title, in Portuguese.
+        nullable: true
+        null_meaning: No title written.
+      - name: review_comment_message
+        type: TEXT
+        description: Review text, in Portuguese.
+        nullable: true
+        null_meaning: No comment written.
+      - name: review_creation_date
+        type: DATE
+        description: Date the review survey was sent to the customer.
+        nullable: false
+      - name: review_answer_timestamp
+        type: TIMESTAMP
+        description: When the customer submitted the review.
+        nullable: false
+
+relationships:
+  - from: orders.customer_id
+    to: customers.customer_id
+    type: one_to_one
+    join: INNER
+    note: Each order has its own customer_id. Use customer_unique_id to group by person.
+  - from: order_items.order_id
+    to: orders.order_id
+    type: many_to_one
+    join: INNER
+    note: 775 orders have no items; use LEFT JOIN when starting from orders and keeping all of them.
+  - from: order_items.product_id
+    to: products.product_id
+    type: many_to_one
+    join: INNER
+  - from: order_items.seller_id
+    to: sellers.seller_id
+    type: many_to_one
+    join: INNER
+  - from: payments.order_id
+    to: orders.order_id
+    type: many_to_one
+    join: INNER
+  - from: reviews.order_id
+    to: orders.order_id
+    type: many_to_one
+    join: INNER
+    note: Some orders have no review, some have several.
+  - from: products.product_category_name
+    to: category_translation.product_category_name
+    type: many_to_one
+    join: LEFT
+    note: Category can be NULL.
+  - from: customers.customer_zip_code_prefix
+    to: geolocation.zip_code_prefix
+    type: many_to_one
+    join: LEFT
+    note: 278 customers have no matching location.
+  - from: sellers.seller_zip_code_prefix
+    to: geolocation.zip_code_prefix
+    type: many_to_one
+    join: LEFT
+    note: 7 sellers have no matching location.
+
+metrics:
+  - name: revenue
+    description: Product sales value, excluding shipping, from valid orders.
+    sql: SUM(order_items.price)
+    tables: [order_items, orders]
+    filters: orders.order_status NOT IN ('canceled', 'unavailable')
+    synonyms: [sales, total sales, turnover, income]
+
+  - name: gmv
+    description: Gross merchandise value, i.e. product price plus shipping, from valid orders.
+    sql: SUM(order_items.price + order_items.freight_value)
+    tables: [order_items, orders]
+    filters: orders.order_status NOT IN ('canceled', 'unavailable')
+    synonyms: [GMV, gross sales, sales including shipping]
+
+  - name: shipping_revenue
+    description: Total shipping charged, from valid orders.
+    sql: SUM(order_items.freight_value)
+    tables: [order_items, orders]
+    filters: orders.order_status NOT IN ('canceled', 'unavailable')
+    synonyms: [freight total, shipping total]
+
+  - name: order_count
+    description: Number of orders placed (all statuses).
+    sql: COUNT(DISTINCT orders.order_id)
+    tables: [orders]
+    synonyms: [number of orders, orders placed, total orders]
+
+  - name: valid_order_count
+    description: Number of orders excluding canceled and unavailable.
+    sql: COUNT(DISTINCT orders.order_id)
+    tables: [orders]
+    filters: orders.order_status NOT IN ('canceled', 'unavailable')
+    synonyms: [successful orders, valid orders]
+
+  - name: average_order_value
+    description: Average revenue per valid order that has items.
+    sql: SUM(order_items.price) / COUNT(DISTINCT order_items.order_id)
+    tables: [order_items, orders]
+    filters: orders.order_status NOT IN ('canceled', 'unavailable')
+    synonyms: [AOV, average basket, average order size, average order value]
+
+  - name: customer_count
+    description: Number of distinct real customers (people).
+    sql: COUNT(DISTINCT customers.customer_unique_id)
+    tables: [customers, orders]
+    synonyms: [number of customers, unique customers, buyers]
+
+  - name: repeat_customer
+    description: A person (customer_unique_id) with more than one order.
+    sql: >
+      customer_unique_id IN (
+        SELECT c.customer_unique_id
+        FROM customers c JOIN orders o ON o.customer_id = c.customer_id
+        GROUP BY c.customer_unique_id
+        HAVING COUNT(DISTINCT o.order_id) > 1)
+    tables: [customers, orders]
+    synonyms: [returning customer, loyal customer, repeat buyer]
+
+  - name: repeat_customer_rate
+    description: Share of customers (people) with more than one order.
+    sql: >
+      (SELECT COUNT(*) FROM (
+         SELECT c.customer_unique_id
+         FROM customers c JOIN orders o ON o.customer_id = c.customer_id
+         GROUP BY c.customer_unique_id
+         HAVING COUNT(DISTINCT o.order_id) > 1) r)::numeric
+      / (SELECT COUNT(DISTINCT customer_unique_id) FROM customers)
+    tables: [customers, orders]
+    synonyms: [retention rate, repeat rate, repeat purchase rate]
+
+  - name: delivery_time_days
+    description: Days from purchase to delivery, for delivered orders.
+    sql: EXTRACT(EPOCH FROM (orders.order_delivered_customer_date - orders.order_purchase_timestamp)) / 86400.0
+    tables: [orders]
+    filters: orders.order_status = 'delivered' AND orders.order_delivered_customer_date IS NOT NULL
+    synonyms: [delivery time, shipping time, lead time, how long delivery takes]
+
+  - name: late_delivery
+    description: A delivered order that arrived after the promised date.
+    sql: orders.order_delivered_customer_date::date > orders.order_estimated_delivery_date
+    tables: [orders]
+    filters: orders.order_status = 'delivered' AND orders.order_delivered_customer_date IS NOT NULL
+    synonyms: [late, delayed, overdue delivery]
+
+  - name: late_delivery_rate
+    description: Share of delivered orders that arrived late.
+    sql: AVG(CASE WHEN orders.order_delivered_customer_date::date > orders.order_estimated_delivery_date THEN 1.0 ELSE 0.0 END)
+    tables: [orders]
+    filters: orders.order_status = 'delivered' AND orders.order_delivered_customer_date IS NOT NULL
+    synonyms: [delay rate, on-time rate (inverse), percent late]
+
+  - name: average_review_score
+    description: >
+      Average customer rating per order. When an order has several reviews,
+      use its latest review (highest review_answer_timestamp).
+    sql: >
+      WITH latest AS (
+        SELECT DISTINCT ON (order_id) order_id, review_score
+        FROM reviews
+        ORDER BY order_id, review_answer_timestamp DESC)
+      SELECT AVG(review_score) FROM latest
+    tables: [reviews]
+    synonyms: [average rating, customer satisfaction, CSAT, rating]
+
+  - name: total_paid
+    description: Total amount customers paid, including freight and instalment interest. Use only for payment questions.
+    sql: SUM(payments.payment_value)
+    tables: [payments, orders]
+    filters: orders.order_status NOT IN ('canceled', 'unavailable')
+    synonyms: [amount paid, payments total, cash collected]
+
+rules:
+  - Write a single PostgreSQL SELECT statement only. Never modify data.
+  - Count people with COUNT(DISTINCT customers.customer_unique_id), never customer_id.
+  - Revenue and sales come from order_items.price, not payments.payment_value.
+  - Exclude orders with status 'canceled' or 'unavailable' from revenue, sales and value metrics unless the question asks about them.
+  - Use orders.order_purchase_timestamp as the order date for time-based questions unless told otherwise.
+  - Group by month with DATE_TRUNC('month', orders.order_purchase_timestamp).
+  - Show categories in English via category_translation; use COALESCE(product_category_name_english, 'unknown').
+  - Do not join order_items and payments (or reviews) in the same query before aggregating. Each multiplies rows per order and inflates totals. Aggregate each table separately in a CTE, then join.
+  - For orders with several reviews, use the latest review per order.
+  - Join geolocation with LEFT JOIN on zip_code_prefix.
+  - Add LIMIT 100 to queries that return row-level results (not aggregates).
+  - Round money to 2 decimals and rates to 4 decimals (or show as percentages).
+
+known_issues:
+  - Data before 2017-01 and after 2018-08 is sparse; use complete months for trends.
+  - order_items.shipping_limit_date has some impossible values up to 2020.
+  - 775 orders have no items (mostly canceled or unavailable).
+  - 610 products have no category; 2 categories were missing English names and were added manually.
+  - 9 payments have value 0, 2 have 0 instalments, and 3 have payment_type 'not_defined'.
+  - 4 products have weight 0.
+  - Review comments are in Portuguese.
+  - Some geolocation points outside Brazil were removed before averaging.
