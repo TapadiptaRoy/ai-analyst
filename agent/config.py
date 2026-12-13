@@ -1,0 +1,23 @@
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(ROOT / ".env")
+
+# LLM
+OPENAI_API_KEY = os.environ["OPENAI_API_KEY"]
+OPENAI_MODEL = os.environ["OPENAI_MODEL"]
+
+# Database (read-only)
+POSTGRES_HOST = os.getenv("POSTGRES_HOST", "localhost")
+POSTGRES_PORT = int(os.getenv("POSTGRES_PORT", "5432"))
+POSTGRES_DB = os.getenv("POSTGRES_DB", "olist")
+READONLY_USER = os.environ["READONLY_USER"]
+READONLY_PASSWORD = os.environ["READONLY_PASSWORD"]
+
+# App settings (defaults in code, can be overridden from .env)
+SEMANTIC_LAYER_PATH = ROOT / os.getenv("SEMANTIC_LAYER_PATH", "semantic/semantic_layer.yaml")
+ROW_LIMIT = int(os.getenv("ROW_LIMIT", "100"))
+QUERY_TIMEOUT_S = int(os.getenv("QUERY_TIMEOUT_S", "10"))
