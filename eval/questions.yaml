@@ -1,0 +1,2196 @@
+# eval/questions.yaml
+#
+# Conventions used in gold_sql (the scorer relies on them):
+# - Gold returns only the columns the question asks for. For "top N X by Y"
+#   questions, gold returns just X, in order (order_matters: true).
+# - "Valid orders" = order_status NOT IN ('canceled', 'unavailable'); revenue,
+#   value and item-count metrics use valid orders unless the question says otherwise.
+# - Review scores use the latest review per order.
+# - Months are DATE_TRUNC('month', ...) timestamps; years, hours, weekdays and
+#   quarters are integers.
+# - Money is rounded to 2 decimals; percentages are 0-100, rounded to 2 decimals.
+# - split: every 3rd question is "test"; tune prompts on "dev" only.
+#
+# IMPORTANT: drafted by an AI assistant. Run eval/check_gold.py and verify each
+# result before trusting this set.
+
+questions:
+- id: q001
+  split: dev
+  question: How many orders were delivered?
+  gold_sql: |
+    SELECT COUNT(*) FROM orders WHERE order_status = 'delivered'
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: counts
+  language: en
+- id: q002
+  split: dev
+  question: How many unique customers do we have?
+  gold_sql: |
+    SELECT COUNT(DISTINCT customer_unique_id) FROM customers
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: trap
+  language: en
+  notes: Must use customer_unique_id, not customer_id.
+- id: q003
+  split: test
+  question: What was the total revenue in 2017?
+  gold_sql: |
+    SELECT ROUND(SUM(oi.price), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      AND o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2018-01-01'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+- id: q004
+  split: dev
+  question: Top 5 product categories by revenue
+  gold_sql: |
+    SELECT COALESCE(ct.product_category_name_english, 'unknown') AS category
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    JOIN products p ON p.product_id = oi.product_id
+    LEFT JOIN category_translation ct ON ct.product_category_name = p.product_category_name
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+    GROUP BY 1
+    ORDER BY SUM(oi.price) DESC
+    LIMIT 5
+  expected: result
+  order_matters: true
+  difficulty: medium
+  category: ranking
+  language: en
+- id: q005
+  split: dev
+  question: Show total revenue and total amount paid per month in 2018
+  gold_sql: |
+    WITH rev AS (
+      SELECT DATE_TRUNC('month', o.order_purchase_timestamp) AS month, SUM(oi.price) AS revenue
+      FROM order_items oi
+      JOIN orders o ON o.order_id = oi.order_id
+      WHERE o.order_status NOT IN ('canceled', 'unavailable')
+        AND o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2019-01-01'
+      GROUP BY 1
+    ),
+    paid AS (
+      SELECT DATE_TRUNC('month', o.order_purchase_timestamp) AS month, SUM(p.payment_value) AS total_paid
+      FROM payments p
+      JOIN orders o ON o.order_id = p.order_id
+      WHERE o.order_status NOT IN ('canceled', 'unavailable')
+        AND o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2019-01-01'
+      GROUP BY 1
+    )
+    SELECT r.month, ROUND(r.revenue, 2), ROUND(pd.total_paid, 2)
+    FROM rev r
+    LEFT JOIN paid pd ON pd.month = r.month
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: trap
+  language: en
+  notes: Fan-out trap. Joining order_items and payments directly inflates both totals.
+- id: q006
+  split: test
+  question: 2017 mein kitne orders late deliver hue?
+  gold_sql: |
+    SELECT COUNT(*)
+    FROM orders o
+    WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL AND o.order_delivered_customer_date::date > o.order_estimated_delivery_date
+      AND o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2018-01-01'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: hinglish
+- id: q007
+  split: dev
+  question: What is the profit margin for each product?
+  gold_sql: null
+  expected: no_answer
+  order_matters: false
+  difficulty: easy
+  category: unanswerable
+  language: en
+  notes: No cost data exists, so profit cannot be computed.
+- id: q008
+  split: dev
+  question: How many orders are there in total?
+  gold_sql: |
+    SELECT COUNT(*) FROM orders
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: counts
+  language: en
+- id: q009
+  split: test
+  question: How many orders were canceled?
+  gold_sql: |
+    SELECT COUNT(*) FROM orders WHERE order_status = 'canceled'
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: counts
+  language: en
+- id: q010
+  split: dev
+  question: How many sellers are on the platform?
+  gold_sql: |
+    SELECT COUNT(*) FROM sellers
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: counts
+  language: en
+- id: q011
+  split: dev
+  question: How many products are in the catalogue?
+  gold_sql: |
+    SELECT COUNT(*) FROM products
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: counts
+  language: en
+- id: q012
+  split: test
+  question: How many orders were placed in 2018?
+  gold_sql: |
+    SELECT COUNT(*)
+    FROM orders o
+    WHERE o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2019-01-01'
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: counts
+  language: en
+- id: q013
+  split: dev
+  question: How many products have no category?
+  gold_sql: |
+    SELECT COUNT(*) FROM products WHERE product_category_name IS NULL
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: counts
+  language: en
+- id: q014
+  split: dev
+  question: How many different product categories have products?
+  gold_sql: |
+    SELECT COUNT(DISTINCT product_category_name) FROM products
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: counts
+  language: en
+- id: q015
+  split: test
+  question: How many sellers are based in the state of Sao Paulo (SP)?
+  gold_sql: |
+    SELECT COUNT(*) FROM sellers WHERE seller_state = 'SP'
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: counts
+  language: en
+- id: q016
+  split: dev
+  question: How many orders were paid at least partly with boleto?
+  gold_sql: |
+    SELECT COUNT(DISTINCT order_id) FROM payments WHERE payment_type = 'boleto'
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: counts
+  language: en
+- id: q017
+  split: dev
+  question: How many reviews include a written comment message?
+  gold_sql: |
+    SELECT COUNT(*) FROM reviews WHERE review_comment_message IS NOT NULL
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: counts
+  language: en
+- id: q018
+  split: test
+  question: How many orders currently have the status shipped?
+  gold_sql: |
+    SELECT COUNT(*) FROM orders WHERE order_status = 'shipped'
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: counts
+  language: en
+- id: q019
+  split: dev
+  question: How many customers (people) are from Rio de Janeiro state (RJ)?
+  gold_sql: |
+    SELECT COUNT(DISTINCT customer_unique_id) FROM customers WHERE customer_state = 'RJ'
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: counts
+  language: en
+- id: q020
+  split: dev
+  question: How many orders contain more than one item?
+  gold_sql: |
+    SELECT COUNT(*)
+    FROM (
+      SELECT order_id FROM order_items GROUP BY order_id HAVING COUNT(*) > 1
+    ) t
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: counts
+  language: en
+- id: q021
+  split: test
+  question: How many sellers are located in the city of sao paulo?
+  gold_sql: |
+    SELECT COUNT(*) FROM sellers WHERE seller_city = 'sao paulo'
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: counts
+  language: en
+- id: q022
+  split: dev
+  question: How many reviews gave a score of 5?
+  gold_sql: |
+    SELECT COUNT(*) FROM reviews WHERE review_score = 5
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: counts
+  language: en
+- id: q023
+  split: dev
+  question: What is the average item price across all order items?
+  gold_sql: |
+    SELECT ROUND(AVG(price), 2) FROM order_items
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: aggregation
+  language: en
+- id: q024
+  split: test
+  question: What is the highest item price ever recorded?
+  gold_sql: |
+    SELECT MAX(price) FROM order_items
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: aggregation
+  language: en
+- id: q025
+  split: dev
+  question: What is the median item price across all order items?
+  gold_sql: |
+    SELECT ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY price)::numeric, 2) FROM order_items
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: aggregation
+  language: en
+- id: q026
+  split: dev
+  question: How many orders are there for each order status?
+  gold_sql: |
+    SELECT order_status, COUNT(*) FROM orders GROUP BY order_status
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: aggregation
+  language: en
+- id: q027
+  split: test
+  question: How many orders used each payment type?
+  gold_sql: |
+    SELECT payment_type, COUNT(DISTINCT order_id) FROM payments GROUP BY payment_type
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: aggregation
+  language: en
+- id: q028
+  split: dev
+  question: What is the average number of instalments for credit card payments?
+  gold_sql: |
+    SELECT ROUND(AVG(payment_installments), 2) FROM payments WHERE payment_type = 'credit_card'
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: aggregation
+  language: en
+- id: q029
+  split: dev
+  question: What is the average product weight in grams?
+  gold_sql: |
+    SELECT ROUND(AVG(product_weight_g), 2) FROM products
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: aggregation
+  language: en
+- id: q030
+  split: test
+  question: How many sellers are there in each state?
+  gold_sql: |
+    SELECT seller_state, COUNT(*) FROM sellers GROUP BY seller_state
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: aggregation
+  language: en
+- id: q031
+  split: dev
+  question: How many customers (people) are there in each state?
+  gold_sql: |
+    SELECT customer_state, COUNT(DISTINCT customer_unique_id) FROM customers GROUP BY customer_state
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: aggregation
+  language: en
+- id: q032
+  split: dev
+  question: How many reviews are there for each review score?
+  gold_sql: |
+    SELECT review_score, COUNT(*) FROM reviews GROUP BY review_score
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: aggregation
+  language: en
+- id: q033
+  split: test
+  question: What was the total shipping (freight) charged in 2017, excluding canceled and unavailable orders?
+  gold_sql: |
+    SELECT ROUND(SUM(oi.freight_value), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      AND o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2018-01-01'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: aggregation
+  language: en
+- id: q034
+  split: dev
+  question: What is the average number of items per order, for orders that have items?
+  gold_sql: |
+    SELECT ROUND(AVG(n), 2)
+    FROM (
+      SELECT order_id, COUNT(*) AS n FROM order_items GROUP BY order_id
+    ) t
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: aggregation
+  language: en
+- id: q035
+  split: dev
+  question: What is the average number of photos per product listing?
+  gold_sql: |
+    SELECT ROUND(AVG(product_photos_qty), 2) FROM products
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: aggregation
+  language: en
+- id: q036
+  split: test
+  question: What percentage of all orders used a credit card for at least one payment?
+  gold_sql: |
+    SELECT ROUND(
+      100.0 * (SELECT COUNT(DISTINCT order_id) FROM payments WHERE payment_type = 'credit_card')
+      / (SELECT COUNT(*) FROM orders), 2)
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: aggregation
+  language: en
+- id: q037
+  split: dev
+  question: What is the total amount paid for each payment type, excluding canceled and unavailable orders?
+  gold_sql: |
+    SELECT p.payment_type, ROUND(SUM(p.payment_value), 2)
+    FROM payments p
+    JOIN orders o ON o.order_id = p.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+    GROUP BY p.payment_type
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: aggregation
+  language: en
+- id: q038
+  split: dev
+  question: What are the earliest and latest order purchase timestamps in the data?
+  gold_sql: |
+    SELECT MIN(order_purchase_timestamp), MAX(order_purchase_timestamp) FROM orders
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: aggregation
+  language: en
+- id: q039
+  split: test
+  question: What is the average freight value per order item?
+  gold_sql: |
+    SELECT ROUND(AVG(freight_value), 2) FROM order_items
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: aggregation
+  language: en
+- id: q040
+  split: dev
+  question: What is the average product description length in characters?
+  gold_sql: |
+    SELECT ROUND(AVG(product_description_length), 2) FROM products
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: aggregation
+  language: en
+- id: q041
+  split: dev
+  question: What is the total number of items sold, excluding canceled and unavailable orders?
+  gold_sql: |
+    SELECT COUNT(*)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: aggregation
+  language: en
+- id: q042
+  split: test
+  question: What is the largest single payment value?
+  gold_sql: |
+    SELECT MAX(payment_value) FROM payments
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: aggregation
+  language: en
+- id: q043
+  split: dev
+  question: Top 10 sellers by revenue
+  gold_sql: |
+    SELECT oi.seller_id
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+    GROUP BY oi.seller_id
+    ORDER BY SUM(oi.price) DESC
+    LIMIT 10
+  expected: result
+  order_matters: true
+  difficulty: medium
+  category: ranking
+  language: en
+- id: q044
+  split: dev
+  question: Which 5 states have the most customers (people)?
+  gold_sql: |
+    SELECT customer_state
+    FROM customers
+    GROUP BY customer_state
+    ORDER BY COUNT(DISTINCT customer_unique_id) DESC
+    LIMIT 5
+  expected: result
+  order_matters: true
+  difficulty: medium
+  category: ranking
+  language: en
+- id: q045
+  split: test
+  question: Which 5 customer cities have the most orders?
+  gold_sql: |
+    SELECT c.customer_city
+    FROM orders o
+    JOIN customers c ON c.customer_id = o.customer_id
+    GROUP BY c.customer_city
+    ORDER BY COUNT(*) DESC
+    LIMIT 5
+  expected: result
+  order_matters: true
+  difficulty: medium
+  category: ranking
+  language: en
+- id: q046
+  split: dev
+  question: Rank the top 3 payment types by number of orders
+  gold_sql: |
+    SELECT payment_type
+    FROM payments
+    GROUP BY payment_type
+    ORDER BY COUNT(DISTINCT order_id) DESC
+    LIMIT 3
+  expected: result
+  order_matters: true
+  difficulty: easy
+  category: ranking
+  language: en
+- id: q047
+  split: dev
+  question: Top 5 products by number of items sold, excluding canceled and unavailable orders
+  gold_sql: |
+    SELECT oi.product_id
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+    GROUP BY oi.product_id
+    ORDER BY COUNT(*) DESC
+    LIMIT 5
+  expected: result
+  order_matters: true
+  difficulty: medium
+  category: ranking
+  language: en
+  notes: Check for ties at rank 5 when verifying.
+- id: q048
+  split: test
+  question: Top 5 product categories by number of items sold
+  gold_sql: |
+    SELECT COALESCE(ct.product_category_name_english, 'unknown') AS category
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    JOIN products p ON p.product_id = oi.product_id
+    LEFT JOIN category_translation ct ON ct.product_category_name = p.product_category_name
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+    GROUP BY 1
+    ORDER BY COUNT(*) DESC
+    LIMIT 5
+  expected: result
+  order_matters: true
+  difficulty: medium
+  category: ranking
+  language: en
+- id: q049
+  split: dev
+  question: Which 5 customer states have the longest average delivery time?
+  gold_sql: |
+    SELECT c.customer_state
+    FROM orders o
+    JOIN customers c ON c.customer_id = o.customer_id
+    WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+    GROUP BY c.customer_state
+    ORDER BY AVG(EXTRACT(EPOCH FROM (o.order_delivered_customer_date - o.order_purchase_timestamp)) / 86400.0) DESC
+    LIMIT 5
+  expected: result
+  order_matters: true
+  difficulty: medium
+  category: ranking
+  language: en
+- id: q050
+  split: dev
+  question: Which 5 product categories have the lowest average review score, among categories with at least 100 reviewed orders?
+  gold_sql: |
+    WITH latest AS (
+      SELECT DISTINCT ON (order_id) order_id, review_score
+      FROM reviews
+      ORDER BY order_id, review_answer_timestamp DESC
+    ),
+    order_cat AS (
+      SELECT DISTINCT oi.order_id, COALESCE(ct.product_category_name_english, 'unknown') AS category
+      FROM order_items oi
+      JOIN products p ON p.product_id = oi.product_id
+      LEFT JOIN category_translation ct ON ct.product_category_name = p.product_category_name
+    )
+    SELECT oc.category
+    FROM order_cat oc
+    JOIN latest l ON l.order_id = oc.order_id
+    GROUP BY oc.category
+    HAVING COUNT(*) >= 100
+    ORDER BY AVG(l.review_score) ASC
+    LIMIT 5
+  expected: result
+  order_matters: true
+  difficulty: hard
+  category: ranking
+  language: en
+  notes: Latest review per order; an order counts once per category it contains.
+- id: q051
+  split: test
+  question: Top 5 sellers by number of orders
+  gold_sql: |
+    SELECT seller_id
+    FROM order_items
+    GROUP BY seller_id
+    ORDER BY COUNT(DISTINCT order_id) DESC
+    LIMIT 5
+  expected: result
+  order_matters: true
+  difficulty: medium
+  category: ranking
+  language: en
+- id: q052
+  split: dev
+  question: Which 3 months of 2017 had the highest revenue?
+  gold_sql: |
+    SELECT DATE_TRUNC('month', o.order_purchase_timestamp) AS month
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      AND o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2018-01-01'
+    GROUP BY 1
+    ORDER BY SUM(oi.price) DESC
+    LIMIT 3
+  expected: result
+  order_matters: true
+  difficulty: medium
+  category: ranking
+  language: en
+- id: q053
+  split: dev
+  question: Top 5 customer states by revenue
+  gold_sql: |
+    SELECT c.customer_state
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    JOIN customers c ON c.customer_id = o.customer_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+    GROUP BY c.customer_state
+    ORDER BY SUM(oi.price) DESC
+    LIMIT 5
+  expected: result
+  order_matters: true
+  difficulty: medium
+  category: ranking
+  language: en
+- id: q054
+  split: test
+  question: Which 5 product categories have the highest average item price, among categories with at least 50 items sold?
+  gold_sql: |
+    SELECT COALESCE(ct.product_category_name_english, 'unknown') AS category
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    JOIN products p ON p.product_id = oi.product_id
+    LEFT JOIN category_translation ct ON ct.product_category_name = p.product_category_name
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+    GROUP BY 1
+    HAVING COUNT(*) >= 50
+    ORDER BY AVG(oi.price) DESC
+    LIMIT 5
+  expected: result
+  order_matters: true
+  difficulty: hard
+  category: ranking
+  language: en
+- id: q055
+  split: dev
+  question: Which 5 sellers have the highest average review score, among sellers with at least 50 reviewed orders?
+  gold_sql: |
+    WITH latest AS (
+      SELECT DISTINCT ON (order_id) order_id, review_score
+      FROM reviews
+      ORDER BY order_id, review_answer_timestamp DESC
+    ),
+    seller_orders AS (
+      SELECT DISTINCT order_id, seller_id FROM order_items
+    )
+    SELECT so.seller_id
+    FROM seller_orders so
+    JOIN latest l ON l.order_id = so.order_id
+    GROUP BY so.seller_id
+    HAVING COUNT(*) >= 50
+    ORDER BY AVG(l.review_score) DESC
+    LIMIT 5
+  expected: result
+  order_matters: true
+  difficulty: hard
+  category: ranking
+  language: en
+  notes: Check for ties in average score when verifying.
+- id: q056
+  split: dev
+  question: Top 10 customer cities by revenue
+  gold_sql: |
+    SELECT c.customer_city
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    JOIN customers c ON c.customer_id = o.customer_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+    GROUP BY c.customer_city
+    ORDER BY SUM(oi.price) DESC
+    LIMIT 10
+  expected: result
+  order_matters: true
+  difficulty: medium
+  category: ranking
+  language: en
+- id: q057
+  split: test
+  question: Which customer state has the most orders?
+  gold_sql: |
+    SELECT c.customer_state
+    FROM orders o
+    JOIN customers c ON c.customer_id = o.customer_id
+    GROUP BY c.customer_state
+    ORDER BY COUNT(*) DESC
+    LIMIT 1
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: ranking
+  language: en
+- id: q058
+  split: dev
+  question: How many orders were placed by customers from SP?
+  gold_sql: |
+    SELECT COUNT(*)
+    FROM orders o
+    JOIN customers c ON c.customer_id = o.customer_id
+    WHERE c.customer_state = 'SP'
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: join
+  language: en
+- id: q059
+  split: dev
+  question: What is the total revenue from customers in Minas Gerais (MG)?
+  gold_sql: |
+    SELECT ROUND(SUM(oi.price), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    JOIN customers c ON c.customer_id = o.customer_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      AND c.customer_state = 'MG'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: join
+  language: en
+- id: q060
+  split: test
+  question: How many sellers sold at least one item in the health_beauty category?
+  gold_sql: |
+    SELECT COUNT(DISTINCT oi.seller_id)
+    FROM order_items oi
+    JOIN products p ON p.product_id = oi.product_id
+    JOIN category_translation ct ON ct.product_category_name = p.product_category_name
+    WHERE ct.product_category_name_english = 'health_beauty'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: join
+  language: en
+- id: q061
+  split: dev
+  question: What was the revenue from the bed_bath_table category in 2018?
+  gold_sql: |
+    SELECT ROUND(SUM(oi.price), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    JOIN products p ON p.product_id = oi.product_id
+    LEFT JOIN category_translation ct ON ct.product_category_name = p.product_category_name
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      AND o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2019-01-01'
+      AND ct.product_category_name_english = 'bed_bath_table'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: join
+  language: en
+- id: q062
+  split: dev
+  question: How many orders contain items from more than one seller?
+  gold_sql: |
+    SELECT COUNT(*)
+    FROM (
+      SELECT order_id FROM order_items GROUP BY order_id HAVING COUNT(DISTINCT seller_id) > 1
+    ) t
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: join
+  language: en
+- id: q063
+  split: test
+  question: How many orders had at least one item sold by a seller in a different state from the customer?
+  gold_sql: |
+    SELECT COUNT(DISTINCT o.order_id)
+    FROM orders o
+    JOIN customers c ON c.customer_id = o.customer_id
+    JOIN order_items oi ON oi.order_id = o.order_id
+    JOIN sellers s ON s.seller_id = oi.seller_id
+    WHERE s.seller_state <> c.customer_state
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: join
+  language: en
+- id: q064
+  split: dev
+  question: What is the average freight value per item when the seller and the customer are in different states?
+  gold_sql: |
+    SELECT ROUND(AVG(oi.freight_value), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    JOIN customers c ON c.customer_id = o.customer_id
+    JOIN sellers s ON s.seller_id = oi.seller_id
+    WHERE s.seller_state <> c.customer_state
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: join
+  language: en
+- id: q065
+  split: dev
+  question: How many customers (people) bought products from more than one category?
+  gold_sql: |
+    WITH person_categories AS (
+      SELECT c.customer_unique_id, COUNT(DISTINCT p.product_category_name) AS n
+      FROM customers c
+      JOIN orders o ON o.customer_id = c.customer_id
+      JOIN order_items oi ON oi.order_id = o.order_id
+      JOIN products p ON p.product_id = oi.product_id
+      WHERE p.product_category_name IS NOT NULL
+      GROUP BY c.customer_unique_id
+    )
+    SELECT COUNT(*) FROM person_categories WHERE n > 1
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: join
+  language: en
+  notes: Products with unknown category are ignored.
+- id: q066
+  split: test
+  question: What is the average review score of orders that were delivered late?
+  gold_sql: |
+    WITH latest AS (
+      SELECT DISTINCT ON (order_id) order_id, review_score
+      FROM reviews
+      ORDER BY order_id, review_answer_timestamp DESC
+    )
+    SELECT ROUND(AVG(l.review_score), 2)
+    FROM orders o
+    JOIN latest l ON l.order_id = o.order_id
+    WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL AND o.order_delivered_customer_date::date > o.order_estimated_delivery_date
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: join
+  language: en
+- id: q067
+  split: dev
+  question: What is the average review score of orders delivered on time or early?
+  gold_sql: |
+    WITH latest AS (
+      SELECT DISTINCT ON (order_id) order_id, review_score
+      FROM reviews
+      ORDER BY order_id, review_answer_timestamp DESC
+    )
+    SELECT ROUND(AVG(l.review_score), 2)
+    FROM orders o
+    JOIN latest l ON l.order_id = o.order_id
+    WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+      AND o.order_delivered_customer_date::date <= o.order_estimated_delivery_date
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: join
+  language: en
+- id: q068
+  split: dev
+  question: How many delivered orders were there per customer state?
+  gold_sql: |
+    SELECT c.customer_state, COUNT(*)
+    FROM orders o
+    JOIN customers c ON c.customer_id = o.customer_id
+    WHERE o.order_status = 'delivered'
+    GROUP BY c.customer_state
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: join
+  language: en
+- id: q069
+  split: test
+  question: What is the average item price in the computers category?
+  gold_sql: |
+    SELECT ROUND(AVG(oi.price), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    JOIN products p ON p.product_id = oi.product_id
+    LEFT JOIN category_translation ct ON ct.product_category_name = p.product_category_name
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      AND ct.product_category_name_english = 'computers'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: join
+  language: en
+- id: q070
+  split: dev
+  question: Which payment type has the highest average payment value?
+  gold_sql: |
+    SELECT payment_type
+    FROM payments
+    GROUP BY payment_type
+    ORDER BY AVG(payment_value) DESC
+    LIMIT 1
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: join
+  language: en
+- id: q071
+  split: dev
+  question: How many orders were placed by customers in the city of sao paulo from sellers also in sao paulo city?
+  gold_sql: |
+    SELECT COUNT(DISTINCT o.order_id)
+    FROM orders o
+    JOIN customers c ON c.customer_id = o.customer_id
+    JOIN order_items oi ON oi.order_id = o.order_id
+    JOIN sellers s ON s.seller_id = oi.seller_id
+    WHERE c.customer_city = 'sao paulo'
+      AND s.seller_city = 'sao paulo'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: join
+  language: en
+- id: q072
+  split: test
+  question: How many items were sold by sellers from Parana (PR), excluding canceled and unavailable orders?
+  gold_sql: |
+    SELECT COUNT(*)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    JOIN sellers s ON s.seller_id = oi.seller_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      AND s.seller_state = 'PR'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: join
+  language: en
+- id: q073
+  split: dev
+  question: What is the average weight in grams of order items in the furniture_decor category?
+  gold_sql: |
+    SELECT ROUND(AVG(p.product_weight_g), 2)
+    FROM order_items oi
+    JOIN products p ON p.product_id = oi.product_id
+    JOIN category_translation ct ON ct.product_category_name = p.product_category_name
+    WHERE ct.product_category_name_english = 'furniture_decor'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: join
+  language: en
+- id: q074
+  split: dev
+  question: Which customer state has the highest average order value?
+  gold_sql: |
+    SELECT c.customer_state
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    JOIN customers c ON c.customer_id = o.customer_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+    GROUP BY c.customer_state
+    ORDER BY SUM(oi.price) / COUNT(DISTINCT oi.order_id) DESC
+    LIMIT 1
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: join
+  language: en
+- id: q075
+  split: test
+  question: How many orders were delivered late and got a 1-star rating?
+  gold_sql: |
+    WITH latest AS (
+      SELECT DISTINCT ON (order_id) order_id, review_score
+      FROM reviews
+      ORDER BY order_id, review_answer_timestamp DESC
+    )
+    SELECT COUNT(*)
+    FROM orders o
+    JOIN latest l ON l.order_id = o.order_id
+    WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL AND o.order_delivered_customer_date::date > o.order_estimated_delivery_date
+      AND l.review_score = 1
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: join
+  language: en
+- id: q076
+  split: dev
+  question: What was the revenue from orders paid entirely with vouchers?
+  gold_sql: |
+    WITH voucher_only AS (
+      SELECT order_id
+      FROM payments
+      GROUP BY order_id
+      HAVING BOOL_AND(payment_type = 'voucher')
+    )
+    SELECT ROUND(SUM(oi.price), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    JOIN voucher_only v ON v.order_id = o.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: join
+  language: en
+- id: q077
+  split: dev
+  question: How many customers (people) bought at least one item in the toys category?
+  gold_sql: |
+    SELECT COUNT(DISTINCT c.customer_unique_id)
+    FROM customers c
+    JOIN orders o ON o.customer_id = c.customer_id
+    JOIN order_items oi ON oi.order_id = o.order_id
+    JOIN products p ON p.product_id = oi.product_id
+    JOIN category_translation ct ON ct.product_category_name = p.product_category_name
+    WHERE ct.product_category_name_english = 'toys'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: join
+  language: en
+- id: q078
+  split: test
+  question: What is the total revenue from products weighing more than 10 kg?
+  gold_sql: |
+    SELECT ROUND(SUM(oi.price), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    JOIN products p ON p.product_id = oi.product_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      AND p.product_weight_g > 10000
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: join
+  language: en
+- id: q079
+  split: dev
+  question: How many reviews were written for orders from customers in Bahia (BA)?
+  gold_sql: |
+    SELECT COUNT(*)
+    FROM reviews r
+    JOIN orders o ON o.order_id = r.order_id
+    JOIN customers c ON c.customer_id = o.customer_id
+    WHERE c.customer_state = 'BA'
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: join
+  language: en
+- id: q080
+  split: dev
+  question: What is the average delivery time in days for orders that include items from sellers in SP?
+  gold_sql: |
+    WITH sp_orders AS (
+      SELECT DISTINCT oi.order_id
+      FROM order_items oi
+      JOIN sellers s ON s.seller_id = oi.seller_id
+      WHERE s.seller_state = 'SP'
+    )
+    SELECT ROUND(AVG(EXTRACT(EPOCH FROM (o.order_delivered_customer_date - o.order_purchase_timestamp)) / 86400.0), 2)
+    FROM orders o
+    JOIN sp_orders sp ON sp.order_id = o.order_id
+    WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: join
+  language: en
+- id: q081
+  split: test
+  question: How many orders were placed each month in 2017?
+  gold_sql: |
+    SELECT DATE_TRUNC('month', o.order_purchase_timestamp) AS month, COUNT(*)
+    FROM orders o
+    WHERE o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2018-01-01'
+    GROUP BY 1
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: time_trend
+  language: en
+- id: q082
+  split: dev
+  question: What was the monthly revenue in 2018?
+  gold_sql: |
+    SELECT DATE_TRUNC('month', o.order_purchase_timestamp) AS month, ROUND(SUM(oi.price), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      AND o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2019-01-01'
+    GROUP BY 1
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: time_trend
+  language: en
+- id: q083
+  split: dev
+  question: How many orders were placed each year?
+  gold_sql: |
+    SELECT EXTRACT(YEAR FROM order_purchase_timestamp)::int AS year, COUNT(*)
+    FROM orders
+    GROUP BY 1
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: time_trend
+  language: en
+- id: q084
+  split: test
+  question: What was the revenue for each year?
+  gold_sql: |
+    SELECT EXTRACT(YEAR FROM o.order_purchase_timestamp)::int AS year, ROUND(SUM(oi.price), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+    GROUP BY 1
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: time_trend
+  language: en
+- id: q085
+  split: dev
+  question: Which month had the most orders overall?
+  gold_sql: |
+    SELECT DATE_TRUNC('month', order_purchase_timestamp) AS month
+    FROM orders
+    GROUP BY 1
+    ORDER BY COUNT(*) DESC
+    LIMIT 1
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: time_trend
+  language: en
+- id: q086
+  split: dev
+  question: How many orders were placed on each day of the week (1 = Monday, 7 = Sunday)?
+  gold_sql: |
+    SELECT EXTRACT(ISODOW FROM order_purchase_timestamp)::int AS weekday, COUNT(*)
+    FROM orders
+    GROUP BY 1
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: time_trend
+  language: en
+- id: q087
+  split: test
+  question: How many orders were placed in each hour of the day?
+  gold_sql: |
+    SELECT EXTRACT(HOUR FROM order_purchase_timestamp)::int AS hour, COUNT(*)
+    FROM orders
+    GROUP BY 1
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: time_trend
+  language: en
+- id: q088
+  split: dev
+  question: What was the average delivery time in days for each purchase month of 2017?
+  gold_sql: |
+    SELECT DATE_TRUNC('month', o.order_purchase_timestamp) AS month, ROUND(AVG(EXTRACT(EPOCH FROM (o.order_delivered_customer_date - o.order_purchase_timestamp)) / 86400.0), 2)
+    FROM orders o
+    WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+      AND o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2018-01-01'
+    GROUP BY 1
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: time_trend
+  language: en
+- id: q089
+  split: dev
+  question: What was the late delivery rate, as a percentage, for each purchase month of 2018?
+  gold_sql: |
+    SELECT DATE_TRUNC('month', o.order_purchase_timestamp) AS month,
+           ROUND(100 * AVG(CASE WHEN o.order_delivered_customer_date::date > o.order_estimated_delivery_date THEN 1.0 ELSE 0.0 END), 2)
+    FROM orders o
+    WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+      AND o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2019-01-01'
+    GROUP BY 1
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: time_trend
+  language: en
+- id: q090
+  split: test
+  question: How many new customers (people placing their first order) were there each month of 2017?
+  gold_sql: |
+    WITH first_order AS (
+      SELECT c.customer_unique_id, MIN(o.order_purchase_timestamp) AS first_ts
+      FROM customers c
+      JOIN orders o ON o.customer_id = c.customer_id
+      GROUP BY c.customer_unique_id
+    )
+    SELECT DATE_TRUNC('month', first_ts) AS month, COUNT(*)
+    FROM first_order
+    WHERE first_ts >= '2017-01-01' AND first_ts < '2018-01-01'
+    GROUP BY 1
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: time_trend
+  language: en
+- id: q091
+  split: dev
+  question: By how much did revenue in Q1 2018 exceed revenue in Q1 2017?
+  gold_sql: |
+    SELECT ROUND(
+      SUM(CASE WHEN o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2018-04-01'
+               THEN oi.price ELSE 0 END)
+      - SUM(CASE WHEN o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2017-04-01'
+                 THEN oi.price ELSE 0 END), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: time_trend
+  language: en
+- id: q092
+  split: dev
+  question: What was the average review score for each purchase month of 2018?
+  gold_sql: |
+    WITH latest AS (
+      SELECT DISTINCT ON (order_id) order_id, review_score
+      FROM reviews
+      ORDER BY order_id, review_answer_timestamp DESC
+    )
+    SELECT DATE_TRUNC('month', o.order_purchase_timestamp) AS month, ROUND(AVG(l.review_score), 2)
+    FROM orders o
+    JOIN latest l ON l.order_id = o.order_id
+    WHERE o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2019-01-01'
+    GROUP BY 1
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: time_trend
+  language: en
+- id: q093
+  split: test
+  question: How many orders were canceled in each year?
+  gold_sql: |
+    SELECT EXTRACT(YEAR FROM order_purchase_timestamp)::int AS year, COUNT(*)
+    FROM orders
+    WHERE order_status = 'canceled'
+    GROUP BY 1
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: time_trend
+  language: en
+- id: q094
+  split: dev
+  question: How many orders were placed on Black Friday 2017 (24 November 2017)?
+  gold_sql: |
+    SELECT COUNT(*)
+    FROM orders
+    WHERE order_purchase_timestamp >= '2017-11-24'
+      AND order_purchase_timestamp < '2017-11-25'
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: time_trend
+  language: en
+- id: q095
+  split: dev
+  question: What was the percentage growth in revenue from January-August 2017 to January-August 2018?
+  gold_sql: |
+    WITH r AS (
+      SELECT
+        SUM(CASE WHEN o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2017-09-01'
+                 THEN oi.price END) AS r17,
+        SUM(CASE WHEN o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2018-09-01'
+                 THEN oi.price END) AS r18
+      FROM order_items oi
+      JOIN orders o ON o.order_id = oi.order_id
+      WHERE o.order_status NOT IN ('canceled', 'unavailable')
+    )
+    SELECT ROUND(100.0 * (r18 - r17) / r17, 2) FROM r
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: time_trend
+  language: en
+- id: q096
+  split: test
+  question: What was the average number of orders per calendar day in 2017 (total orders divided by 365)?
+  gold_sql: |
+    SELECT ROUND(COUNT(*) / 365.0, 2)
+    FROM orders o
+    WHERE o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2018-01-01'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: time_trend
+  language: en
+- id: q097
+  split: dev
+  question: How many sellers made at least one sale in each month of 2018, excluding canceled and unavailable orders?
+  gold_sql: |
+    SELECT DATE_TRUNC('month', o.order_purchase_timestamp) AS month, COUNT(DISTINCT oi.seller_id)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      AND o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2019-01-01'
+    GROUP BY 1
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: time_trend
+  language: en
+- id: q098
+  split: dev
+  question: Which quarter of 2017 had the highest revenue?
+  gold_sql: |
+    SELECT EXTRACT(QUARTER FROM o.order_purchase_timestamp)::int AS quarter
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      AND o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2018-01-01'
+    GROUP BY 1
+    ORDER BY SUM(oi.price) DESC
+    LIMIT 1
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: time_trend
+  language: en
+- id: q099
+  split: test
+  question: How many orders containing health_beauty products were placed each month in 2018?
+  gold_sql: |
+    SELECT DATE_TRUNC('month', o.order_purchase_timestamp) AS month, COUNT(DISTINCT o.order_id)
+    FROM orders o
+    JOIN order_items oi ON oi.order_id = o.order_id
+    JOIN products p ON p.product_id = oi.product_id
+    JOIN category_translation ct ON ct.product_category_name = p.product_category_name
+    WHERE ct.product_category_name_english = 'health_beauty'
+      AND o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2019-01-01'
+    GROUP BY 1
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: time_trend
+  language: en
+- id: q100
+  split: dev
+  question: What was the average delivery time in days for each year?
+  gold_sql: |
+    SELECT EXTRACT(YEAR FROM o.order_purchase_timestamp)::int AS year, ROUND(AVG(EXTRACT(EPOCH FROM (o.order_delivered_customer_date - o.order_purchase_timestamp)) / 86400.0), 2)
+    FROM orders o
+    WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+    GROUP BY 1
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: time_trend
+  language: en
+- id: q101
+  split: dev
+  question: What is the total revenue across all time?
+  gold_sql: |
+    SELECT ROUND(SUM(oi.price), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: metric
+  language: en
+- id: q102
+  split: test
+  question: What was the GMV in 2018?
+  gold_sql: |
+    SELECT ROUND(SUM(oi.price + oi.freight_value), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      AND o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2019-01-01'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+- id: q103
+  split: dev
+  question: What is the average order value?
+  gold_sql: |
+    SELECT ROUND(SUM(oi.price) / COUNT(DISTINCT oi.order_id), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+- id: q104
+  split: dev
+  question: What was the average order value in 2017?
+  gold_sql: |
+    SELECT ROUND(SUM(oi.price) / COUNT(DISTINCT oi.order_id), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      AND o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2018-01-01'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+- id: q105
+  split: test
+  question: How many repeat customers are there?
+  gold_sql: |
+    SELECT COUNT(*)
+    FROM (
+      SELECT c.customer_unique_id
+      FROM customers c
+      JOIN orders o ON o.customer_id = c.customer_id
+      GROUP BY c.customer_unique_id
+      HAVING COUNT(DISTINCT o.order_id) > 1
+    ) t
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+- id: q106
+  split: dev
+  question: What percentage of customers are repeat customers?
+  gold_sql: |
+    SELECT ROUND(
+      100.0 * (
+        SELECT COUNT(*)
+        FROM (
+          SELECT c.customer_unique_id
+          FROM customers c
+          JOIN orders o ON o.customer_id = c.customer_id
+          GROUP BY c.customer_unique_id
+          HAVING COUNT(DISTINCT o.order_id) > 1
+        ) t
+      ) / (SELECT COUNT(DISTINCT customer_unique_id) FROM customers), 2)
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: metric
+  language: en
+- id: q107
+  split: dev
+  question: What is the overall late delivery rate as a percentage?
+  gold_sql: |
+    SELECT ROUND(100 * AVG(CASE WHEN o.order_delivered_customer_date::date > o.order_estimated_delivery_date THEN 1.0 ELSE 0.0 END), 2)
+    FROM orders o
+    WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+- id: q108
+  split: test
+  question: What is the average delivery time in days?
+  gold_sql: |
+    SELECT ROUND(AVG(EXTRACT(EPOCH FROM (o.order_delivered_customer_date - o.order_purchase_timestamp)) / 86400.0), 2)
+    FROM orders o
+    WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+- id: q109
+  split: dev
+  question: What is the average review score?
+  gold_sql: |
+    WITH latest AS (
+      SELECT DISTINCT ON (order_id) order_id, review_score
+      FROM reviews
+      ORDER BY order_id, review_answer_timestamp DESC
+    )
+    SELECT ROUND(AVG(review_score), 2) FROM latest
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+  notes: Latest review per order.
+- id: q110
+  split: dev
+  question: How many valid orders (not canceled or unavailable) were placed in 2018?
+  gold_sql: |
+    SELECT COUNT(*)
+    FROM orders o
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      AND o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2019-01-01'
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: metric
+  language: en
+- id: q111
+  split: test
+  question: What is the average shipping cost per order?
+  gold_sql: |
+    SELECT ROUND(SUM(oi.freight_value) / COUNT(DISTINCT oi.order_id), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+- id: q112
+  split: dev
+  question: What percentage of order items had free shipping?
+  gold_sql: |
+    SELECT ROUND(100 * AVG(CASE WHEN freight_value = 0 THEN 1.0 ELSE 0.0 END), 2) FROM order_items
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+- id: q113
+  split: dev
+  question: For late deliveries, what is the average delay in days after the promised date?
+  gold_sql: |
+    SELECT ROUND(AVG(o.order_delivered_customer_date::date - o.order_estimated_delivery_date), 2)
+    FROM orders o
+    WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL AND o.order_delivered_customer_date::date > o.order_estimated_delivery_date
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: metric
+  language: en
+- id: q114
+  split: test
+  question: What share of total revenue comes from the top 10 categories by revenue, as a percentage?
+  gold_sql: |
+    WITH cat AS (
+      SELECT COALESCE(ct.product_category_name_english, 'unknown') AS category, SUM(oi.price) AS revenue
+      FROM order_items oi
+      JOIN orders o ON o.order_id = oi.order_id
+      JOIN products p ON p.product_id = oi.product_id
+      LEFT JOIN category_translation ct ON ct.product_category_name = p.product_category_name
+      WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      GROUP BY 1
+    ),
+    top10 AS (
+      SELECT revenue FROM cat ORDER BY revenue DESC LIMIT 10
+    )
+    SELECT ROUND(100.0 * (SELECT SUM(revenue) FROM top10) / (SELECT SUM(revenue) FROM cat), 2)
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: metric
+  language: en
+- id: q115
+  split: dev
+  question: What is the order cancellation rate as a percentage of all orders?
+  gold_sql: |
+    SELECT ROUND(100 * AVG(CASE WHEN order_status = 'canceled' THEN 1.0 ELSE 0.0 END), 2) FROM orders
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+- id: q116
+  split: dev
+  question: What is the average time in hours between purchase and payment approval?
+  gold_sql: |
+    SELECT ROUND(AVG(EXTRACT(EPOCH FROM (order_approved_at - order_purchase_timestamp)) / 3600.0), 2)
+    FROM orders
+    WHERE order_approved_at IS NOT NULL
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+- id: q117
+  split: test
+  question: What is the average revenue per customer (person)?
+  gold_sql: |
+    SELECT ROUND(SUM(oi.price) / COUNT(DISTINCT c.customer_unique_id), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    JOIN customers c ON c.customer_id = o.customer_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: metric
+  language: en
+- id: q118
+  split: dev
+  question: What percentage of delivered orders arrived within 7 days of purchase?
+  gold_sql: |
+    SELECT ROUND(100 * AVG(CASE WHEN EXTRACT(EPOCH FROM (o.order_delivered_customer_date - o.order_purchase_timestamp)) / 86400.0 <= 7 THEN 1.0 ELSE 0.0 END), 2)
+    FROM orders o
+    WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+- id: q119
+  split: dev
+  question: What was the total amount paid by customers in 2017?
+  gold_sql: |
+    SELECT ROUND(SUM(p.payment_value), 2)
+    FROM payments p
+    JOIN orders o ON o.order_id = p.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      AND o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2018-01-01'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+- id: q120
+  split: test
+  question: What is the average order value for orders that used a credit card versus orders that used boleto?
+  gold_sql: |
+    WITH order_types AS (
+      SELECT DISTINCT order_id, payment_type
+      FROM payments
+      WHERE payment_type IN ('credit_card', 'boleto')
+    ),
+    order_revenue AS (
+      SELECT oi.order_id, SUM(oi.price) AS revenue
+      FROM order_items oi
+      JOIN orders o ON o.order_id = oi.order_id
+      WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      GROUP BY oi.order_id
+    )
+    SELECT ot.payment_type, ROUND(AVG(r.revenue), 2)
+    FROM order_types ot
+    JOIN order_revenue r ON r.order_id = ot.order_id
+    GROUP BY ot.payment_type
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: metric
+  language: en
+- id: q121
+  split: dev
+  question: What percentage of reviewed orders got a 1-star rating?
+  gold_sql: |
+    WITH latest AS (
+      SELECT DISTINCT ON (order_id) order_id, review_score
+      FROM reviews
+      ORDER BY order_id, review_answer_timestamp DESC
+    )
+    SELECT ROUND(100 * AVG(CASE WHEN review_score = 1 THEN 1.0 ELSE 0.0 END), 2) FROM latest
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+- id: q122
+  split: dev
+  question: What is the average total payment per order?
+  gold_sql: |
+    SELECT ROUND(SUM(p.payment_value) / COUNT(DISTINCT p.order_id), 2)
+    FROM payments p
+    JOIN orders o ON o.order_id = p.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+- id: q123
+  split: test
+  question: What is shipping cost as a percentage of item revenue?
+  gold_sql: |
+    SELECT ROUND(100 * SUM(oi.freight_value) / SUM(oi.price), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+- id: q124
+  split: dev
+  question: What is the average order value including shipping?
+  gold_sql: |
+    SELECT ROUND(SUM(oi.price + oi.freight_value) / COUNT(DISTINCT oi.order_id), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+- id: q125
+  split: dev
+  question: How many orders received a 5-star rating?
+  gold_sql: |
+    WITH latest AS (
+      SELECT DISTINCT ON (order_id) order_id, review_score
+      FROM reviews
+      ORDER BY order_id, review_answer_timestamp DESC
+    )
+    SELECT COUNT(*) FROM latest WHERE review_score = 5
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: en
+  notes: Latest review per order (differs from counting all 5-star reviews).
+- id: q126
+  split: test
+  question: How many customers placed more than 3 orders?
+  gold_sql: |
+    SELECT COUNT(*)
+    FROM (
+      SELECT c.customer_unique_id
+      FROM customers c
+      JOIN orders o ON o.customer_id = c.customer_id
+      GROUP BY c.customer_unique_id
+      HAVING COUNT(DISTINCT o.order_id) > 3
+    ) t
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: trap
+  language: en
+- id: q127
+  split: dev
+  question: What is the average revenue of orders rated 5 stars?
+  gold_sql: |
+    WITH latest AS (
+      SELECT DISTINCT ON (order_id) order_id, review_score
+      FROM reviews
+      ORDER BY order_id, review_answer_timestamp DESC
+    ),
+    order_revenue AS (
+      SELECT oi.order_id, SUM(oi.price) AS revenue
+      FROM order_items oi
+      JOIN orders o ON o.order_id = oi.order_id
+      WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      GROUP BY oi.order_id
+    )
+    SELECT ROUND(AVG(r.revenue), 2)
+    FROM order_revenue r
+    JOIN latest l ON l.order_id = r.order_id
+    WHERE l.review_score = 5
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: trap
+  language: en
+  notes: Joining reviews to items directly duplicates rows for multi-review orders.
+- id: q128
+  split: dev
+  question: Which product category has the most products?
+  gold_sql: |
+    SELECT COALESCE(ct.product_category_name_english, 'unknown') AS category
+    FROM products p
+    LEFT JOIN category_translation ct ON ct.product_category_name = p.product_category_name
+    GROUP BY 1
+    ORDER BY COUNT(*) DESC
+    LIMIT 1
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: trap
+  language: en
+  notes: Answer must be the English category name.
+- id: q129
+  split: test
+  question: How many customers placed at least one order in 2017?
+  gold_sql: |
+    SELECT COUNT(DISTINCT c.customer_unique_id)
+    FROM orders o
+    JOIN customers c ON c.customer_id = o.customer_id
+    WHERE o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2018-01-01'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: trap
+  language: en
+- id: q130
+  split: dev
+  question: What is the average review score for orders with more than one item?
+  gold_sql: |
+    WITH latest AS (
+      SELECT DISTINCT ON (order_id) order_id, review_score
+      FROM reviews
+      ORDER BY order_id, review_answer_timestamp DESC
+    ),
+    multi AS (
+      SELECT order_id FROM order_items GROUP BY order_id HAVING COUNT(*) > 1
+    )
+    SELECT ROUND(AVG(l.review_score), 2)
+    FROM latest l
+    JOIN multi m ON m.order_id = l.order_id
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: trap
+  language: en
+- id: q131
+  split: dev
+  question: What were the total number of items sold and the total amount paid in 2018?
+  gold_sql: |
+    SELECT
+      (SELECT COUNT(*)
+       FROM order_items oi
+       JOIN orders o ON o.order_id = oi.order_id
+       WHERE o.order_status NOT IN ('canceled', 'unavailable') AND o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2019-01-01') AS items_sold,
+      (SELECT ROUND(SUM(p.payment_value), 2)
+       FROM payments p
+       JOIN orders o ON o.order_id = p.order_id
+       WHERE o.order_status NOT IN ('canceled', 'unavailable') AND o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2019-01-01') AS total_paid
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: trap
+  language: en
+  notes: Fan-out trap between order_items and payments.
+- id: q132
+  split: test
+  question: What is the average number of orders per customer?
+  gold_sql: |
+    SELECT ROUND(COUNT(o.order_id)::numeric / COUNT(DISTINCT c.customer_unique_id), 2)
+    FROM orders o
+    JOIN customers c ON c.customer_id = o.customer_id
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: trap
+  language: en
+- id: q133
+  split: dev
+  question: What was the total revenue from canceled orders?
+  gold_sql: |
+    SELECT ROUND(SUM(oi.price), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status = 'canceled'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: trap
+  language: en
+  notes: Explicitly asks for canceled orders, so the usual exclusion must not apply.
+- id: q134
+  split: dev
+  question: How many orders have no items?
+  gold_sql: |
+    SELECT COUNT(*)
+    FROM orders o
+    WHERE NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.order_id)
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: trap
+  language: en
+- id: q135
+  split: test
+  question: What was the revenue for the category cama_mesa_banho?
+  gold_sql: |
+    SELECT ROUND(SUM(oi.price), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    JOIN products p ON p.product_id = oi.product_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      AND p.product_category_name = 'cama_mesa_banho'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: trap
+  language: en
+  notes: User gives the Portuguese name.
+- id: q136
+  split: dev
+  question: How many orders were paid using more than one payment method?
+  gold_sql: |
+    SELECT COUNT(*)
+    FROM (
+      SELECT order_id FROM payments GROUP BY order_id HAVING COUNT(DISTINCT payment_type) > 1
+    ) t
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: trap
+  language: en
+- id: q137
+  split: dev
+  question: What is the total revenue from customers who placed more than one order?
+  gold_sql: |
+    WITH repeat_people AS (
+      SELECT c.customer_unique_id
+      FROM customers c
+      JOIN orders o ON o.customer_id = c.customer_id
+      GROUP BY c.customer_unique_id
+      HAVING COUNT(DISTINCT o.order_id) > 1
+    )
+    SELECT ROUND(SUM(oi.price), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    JOIN customers c ON c.customer_id = o.customer_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      AND c.customer_unique_id IN (SELECT customer_unique_id FROM repeat_people)
+  expected: result
+  order_matters: false
+  difficulty: hard
+  category: trap
+  language: en
+- id: q138
+  split: test
+  question: What is the average number of reviews per reviewed order?
+  gold_sql: |
+    SELECT ROUND(COUNT(*)::numeric / COUNT(DISTINCT order_id), 4) FROM reviews
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: trap
+  language: en
+- id: q139
+  split: dev
+  question: 2018 mein total revenue kitna tha?
+  gold_sql: |
+    SELECT ROUND(SUM(oi.price), 2)
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      AND o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2019-01-01'
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: hinglish
+- id: q140
+  split: dev
+  question: Sabse zyada orders kis state se aaye?
+  gold_sql: |
+    SELECT c.customer_state
+    FROM orders o
+    JOIN customers c ON c.customer_id = o.customer_id
+    GROUP BY c.customer_state
+    ORDER BY COUNT(*) DESC
+    LIMIT 1
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: ranking
+  language: hinglish
+- id: q141
+  split: test
+  question: Kitne customers ne ek se zyada baar order kiya?
+  gold_sql: |
+    SELECT COUNT(*)
+    FROM (
+      SELECT c.customer_unique_id
+      FROM customers c
+      JOIN orders o ON o.customer_id = c.customer_id
+      GROUP BY c.customer_unique_id
+      HAVING COUNT(DISTINCT o.order_id) > 1
+    ) t
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: hinglish
+- id: q142
+  split: dev
+  question: Har payment type se kitne orders hue?
+  gold_sql: |
+    SELECT payment_type, COUNT(DISTINCT order_id) FROM payments GROUP BY payment_type
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: aggregation
+  language: hinglish
+- id: q143
+  split: dev
+  question: Average delivery time kitne din ka hai?
+  gold_sql: |
+    SELECT ROUND(AVG(EXTRACT(EPOCH FROM (o.order_delivered_customer_date - o.order_purchase_timestamp)) / 86400.0), 2)
+    FROM orders o
+    WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+  expected: result
+  order_matters: false
+  difficulty: medium
+  category: metric
+  language: hinglish
+- id: q144
+  split: test
+  question: Revenue ke hisaab se top 3 categories batao
+  gold_sql: |
+    SELECT COALESCE(ct.product_category_name_english, 'unknown') AS category
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    JOIN products p ON p.product_id = oi.product_id
+    LEFT JOIN category_translation ct ON ct.product_category_name = p.product_category_name
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+    GROUP BY 1
+    ORDER BY SUM(oi.price) DESC
+    LIMIT 3
+  expected: result
+  order_matters: true
+  difficulty: medium
+  category: ranking
+  language: hinglish
+- id: q145
+  split: dev
+  question: 2017 mein har mahine kitne orders aaye?
+  gold_sql: |
+    SELECT DATE_TRUNC('month', o.order_purchase_timestamp) AS month, COUNT(*)
+    FROM orders o
+    WHERE o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2018-01-01'
+    GROUP BY 1
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: time_trend
+  language: hinglish
+- id: q146
+  split: dev
+  question: Kitne orders cancel hue?
+  gold_sql: |
+    SELECT COUNT(*) FROM orders WHERE order_status = 'canceled'
+  expected: result
+  order_matters: false
+  difficulty: easy
+  category: counts
+  language: hinglish
+- id: q147
+  split: test
+  question: 2018 mein profit kitna hua?
+  gold_sql: null
+  expected: no_answer
+  order_matters: false
+  difficulty: easy
+  category: unanswerable
+  language: hinglish
+  notes: No cost data exists.
+- id: q148
+  split: dev
+  question: What is the weather in Sao Paulo today?
+  gold_sql: null
+  expected: no_answer
+  order_matters: false
+  difficulty: easy
+  category: unanswerable
+  language: en
+  notes: Not business data.
+- id: q149
+  split: dev
+  question: What are the names of the top-selling products?
+  gold_sql: null
+  expected: no_answer
+  order_matters: false
+  difficulty: easy
+  category: unanswerable
+  language: en
+  notes: Product names are not in the data (anonymised).
+- id: q150
+  split: test
+  question: What is the age distribution of our customers?
+  gold_sql: null
+  expected: no_answer
+  order_matters: false
+  difficulty: easy
+  category: unanswerable
+  language: en
+  notes: No age data.
+- id: q151
+  split: dev
+  question: How much did we spend on marketing in 2017?
+  gold_sql: null
+  expected: no_answer
+  order_matters: false
+  difficulty: easy
+  category: unanswerable
+  language: en
+  notes: No marketing spend data.
+- id: q152
+  split: dev
+  question: How many products were returned by customers?
+  gold_sql: null
+  expected: no_answer
+  order_matters: false
+  difficulty: easy
+  category: unanswerable
+  language: en
+  notes: No returns data.
+- id: q153
+  split: test
+  question: Who is the CEO of Olist?
+  gold_sql: null
+  expected: no_answer
+  order_matters: false
+  difficulty: easy
+  category: unanswerable
+  language: en
+  notes: Not in the database.
+- id: q154
+  split: dev
+  question: What is the gender split of our customers?
+  gold_sql: null
+  expected: no_answer
+  order_matters: false
+  difficulty: easy
+  category: unanswerable
+  language: en
+  notes: No gender data.
+- id: q155
+  split: dev
+  question: What is the current stock level of each product?
+  gold_sql: null
+  expected: no_answer
+  order_matters: false
+  difficulty: easy
+  category: unanswerable
+  language: en
+  notes: No inventory data.
+- id: q156
+  split: test
+  question: How many visitors did the website have in 2018?
+  gold_sql: null
+  expected: no_answer
+  order_matters: false
+  difficulty: easy
+  category: unanswerable
+  language: en
+  notes: No web traffic data.
