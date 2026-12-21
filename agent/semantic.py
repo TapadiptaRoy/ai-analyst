@@ -99,7 +99,7 @@ def format_metric(metric: dict) -> str:
     return "\n".join(lines)
 
 
-# ---------- Main formatter ----------
+# ---------- Main formatters ----------
 
 def format_for_prompt(layer: dict) -> str:
     """Turn the whole semantic layer into compact text for the LLM prompt."""
@@ -113,6 +113,16 @@ def format_for_prompt(layer: dict) -> str:
     if layer.get("known_issues"):
         sections.append("## Known issues\n" + "\n".join(f"- {i}" for i in layer["known_issues"]))
     return "\n\n".join(sections)
+
+
+def format_schema_only(layer: dict) -> str:
+    """Table and column names with types only: no descriptions, metrics or rules.
+    Used for the ablation run (--no-semantic)."""
+    lines = ["## Tables"]
+    for table in layer["tables"]:
+        cols = ", ".join(f"{c['name']} {c.get('type', '')}".strip() for c in table.get("columns", []))
+        lines.append(f"- {table['name']}({cols})")
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":

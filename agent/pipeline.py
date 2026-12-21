@@ -10,7 +10,7 @@ from openai import OpenAIError
 from agent.db import QueryError, run_query
 from agent.llm import LLMError, generate_sql
 from agent.prompts import build_system_prompt
-from agent.semantic import format_for_prompt, load_semantic_layer
+from agent.semantic import format_for_prompt, format_schema_only, load_semantic_layer
 from agent.sql_guard import UnsafeSQLError, allowed_tables_from_layer, validate_sql
 
 
@@ -33,17 +33,21 @@ class PipelineResult:
         return self.error is None and self.df is not None
 
 
-@lru_cache(maxsize=1)
-def _context() -> tuple[str, frozenset[str]]:
-    """Load the semantic layer once and reuse it for every question."""
+@lru_cache(maxsize=2)
+def _context(use_semantic: bool = True) -> tuple[str, frozenset[str]]:
+    """Load the semantic layer once per mode and reuse it for every question.
+
+    use_semantic=False gives the model table and column names only (for the ablation run).
+    """
     layer = load_semantic_layer()
-    prompt = build_system_prompt(format_for_prompt(layer))
+    context_text = format_for_prompt(layer) if use_semantic else format_schema_only(layer)
+    prompt = build_system_prompt(context_text)
     return prompt, frozenset(allowed_tables_from_layer(layer))
 
 
-def run_pipeline(question: str) -> PipelineResult:
+def run_pipeline(question: str, use_semantic: bool = True) -> PipelineResult:
     result = PipelineResult(question=question)
-    system_prompt, allowed_tables = _context()
+    system_prompt, allowed_tables = _context(use_semantic)
 
     # 1. LLM: question -> SQL
     start = time.perf_counter()
