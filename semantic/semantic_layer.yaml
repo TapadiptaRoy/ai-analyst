@@ -481,7 +481,8 @@ rules:
   - Group by month with DATE_TRUNC('month', orders.order_purchase_timestamp).
   - Show categories in English via category_translation; use COALESCE(product_category_name_english, 'unknown').
   - Do not join order_items and payments (or reviews) in the same query before aggregating. Each multiplies rows per order and inflates totals. Aggregate each table separately in a CTE, then join.
-  - For orders with several reviews, use the latest review per order.
+  - Use the latest review per order only for per-order measures (average rating, orders rated X stars, share of orders with a score).
+  - When the question counts reviews themselves ("how many reviews", "reviews per score", "reviews from customers in X"), count every row in reviews.
   - Join geolocation with LEFT JOIN on zip_code_prefix.
   - Add LIMIT 100 to queries that return row-level results (not aggregates).
   - Round money to 2 decimals and rates to 4 decimals (or show as percentages).
