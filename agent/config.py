@@ -21,3 +21,7 @@ READONLY_PASSWORD = os.environ["READONLY_PASSWORD"]
 SEMANTIC_LAYER_PATH = ROOT / os.getenv("SEMANTIC_LAYER_PATH", "semantic/semantic_layer.yaml")
 ROW_LIMIT = int(os.getenv("ROW_LIMIT", "100"))
 QUERY_TIMEOUT_S = int(os.getenv("QUERY_TIMEOUT_S", "10"))
+
+#embedding settings
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")
+EMBEDDING_DIM = 1536
