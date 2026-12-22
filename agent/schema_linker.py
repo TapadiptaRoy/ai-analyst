@@ -5,9 +5,11 @@ Hybrid search over schema_docs:
   2. keyword search (Postgres full-text)
   3. merge with Reciprocal Rank Fusion (RRF)
   4. collect the tables of the top cards
-  5. add tables needed to join them (shortest paths over the relationships)
+  5. add tables the question explicitly mentions ("seller", "category", ...)
+  6. add tables needed to join them (shortest paths over the relationships)
 """
 
+import re
 from collections import deque
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -29,6 +31,7 @@ class LinkResult:
     tables: list[str]
     metrics: list[str]
     hits: list[tuple[str, str, float]] = field(default_factory=list)  # (kind, name, score)
+    mentioned: list[str] = field(default_factory=list)
     fallback: bool = False
 
 
@@ -74,6 +77,27 @@ def _rrf(*ranked_lists: list) -> list[tuple]:
             rows[row.id] = row
     ordered = sorted(scores, key=scores.get, reverse=True)
     return [(rows[i], scores[i]) for i in ordered]
+
+
+# ---------- Explicit mentions ----------
+
+@lru_cache(maxsize=1)
+def _mention_map() -> list[tuple[re.Pattern, str]]:
+    """(pattern, table) pairs from each table's `mentions` in the semantic layer."""
+    layer = load_semantic_layer()
+    pairs = []
+    for table in layer["tables"]:
+        words = set(table.get("mentions", [])) | {table["name"]}
+        for word in words:
+            # whole word, optional plural "s", case-insensitive
+            pattern = re.compile(rf"\b{re.escape(str(word).lower())}s?\b")
+            pairs.append((pattern, table["name"]))
+    return pairs
+
+
+def _mentioned_tables(question: str) -> set[str]:
+    q = question.lower().replace("_", " ")
+    return {table for pattern, table in _mention_map() if pattern.search(q)}
 
 
 # ---------- Join paths ----------
@@ -128,11 +152,9 @@ def link(question: str) -> LinkResult:
     _, all_tables = _graph()
     vector_rows, keyword_rows = _search(question)
     merged = _rrf(vector_rows, keyword_rows)[:TOP_N]
+    mentioned = _mentioned_tables(question) & all_tables
 
-    if not merged:
-        return LinkResult(tables=sorted(all_tables), metrics=[], fallback=True)
-
-    chosen: set[str] = set()
+    chosen: set[str] = set(mentioned)
     metrics: list[str] = []
     for row, _score in merged:
         chosen.update(t for t in row.tables if t in all_tables)
@@ -144,7 +166,7 @@ def link(question: str) -> LinkResult:
 
     tables = connect_tables(chosen)
     hits = [(row.kind, row.name, round(score, 4)) for row, score in merged]
-    return LinkResult(tables=sorted(tables), metrics=metrics, hits=hits)
+    return LinkResult(tables=sorted(tables), metrics=metrics, hits=hits, mentioned=sorted(mentioned))
 
 
 if __name__ == "__main__":
@@ -158,6 +180,6 @@ if __name__ == "__main__":
     ]:
         r = link(q)
         print(f"\nQ: {q}")
-        print(f"   tables:  {r.tables}{'  (fallback)' if r.fallback else ''}")
-        print(f"   metrics: {r.metrics}")
-        print(f"   hits:    {r.hits}")
+        print(f"   tables:    {r.tables}{'  (fallback)' if r.fallback else ''}")
+        print(f"   mentioned: {r.mentioned}")
+        print(f"   metrics:   {r.metrics}")

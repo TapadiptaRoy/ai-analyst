@@ -15,6 +15,7 @@ database:
 tables:
   - name: customers
     description: Customer record attached to each order.
+    mentions: [customer, buyer, shopper, client, people, person]
     grain: One row per order-customer link (each order has its own customer_id).
     primary_key: [customer_id]
     columns:
@@ -43,6 +44,7 @@ tables:
 
   - name: sellers
     description: Sellers who sell products on the marketplace.
+    mentions: [seller, vendor, merchant, supplier]
     grain: One row per seller.
     primary_key: [seller_id]
     columns:
@@ -66,6 +68,7 @@ tables:
 
   - name: category_translation
     description: Maps Portuguese product category names to English.
+    mentions: [category, categories, department]
     grain: One row per product category.
     primary_key: [product_category_name]
     columns:
@@ -81,6 +84,7 @@ tables:
 
   - name: geolocation
     description: Approximate location of each postal-code prefix.
+    mentions: [location, latitude, longitude, coordinates, map]
     grain: One row per zip code prefix (deduplicated; coordinates averaged).
     primary_key: [zip_code_prefix]
     columns:
@@ -109,6 +113,7 @@ tables:
 
   - name: products
     description: Product catalogue. Product names are not available (anonymised).
+    mentions: [product, sku, weight, photo, photos, dimensions]
     grain: One row per product.
     primary_key: [product_id]
     columns:
@@ -163,6 +168,7 @@ tables:
 
   - name: orders
     description: Customer orders and their delivery timeline.
+    mentions: [order, delivery, delivered, status, canceled, cancel]
     grain: One row per order.
     primary_key: [order_id]
     columns:
@@ -211,6 +217,7 @@ tables:
 
   - name: order_items
     description: Products bought in each order.
+    mentions: [item, items, price, revenue, sales, freight, shipping]
     grain: One row per item within an order (an order can have many items).
     primary_key: [order_id, order_item_id]
     columns:
@@ -249,6 +256,7 @@ tables:
 
   - name: payments
     description: How each order was paid.
+    mentions: [payment, paid, boleto, voucher, credit card, debit card, instalment, installment]
     grain: One row per payment method used in an order (an order can be split across methods).
     primary_key: [order_id, payment_sequential]
     columns:
@@ -280,6 +288,7 @@ tables:
 
   - name: reviews
     description: Customer satisfaction reviews after delivery.
+    mentions: [review, reviews, rating, stars, score, comment]
     grain: One row per review per order (an order can have more than one review).
     primary_key: [review_id, order_id]
     columns:
