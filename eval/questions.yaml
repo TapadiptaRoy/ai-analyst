@@ -216,7 +216,7 @@ questions:
   split: dev
   question: How many reviews include a written comment message?
   gold_sql: |
-    SELECT COUNT(*) FROM reviews WHERE review_comment_message IS NOT NULL
+    SELECT COUNT(*) FROM reviews WHERE NULLIF(TRIM(review_comment_message), '') IS NOT NULL
   expected: result
   order_matters: false
   difficulty: easy
@@ -1357,7 +1357,7 @@ questions:
   language: en
 - id: q097
   split: dev
-  question: How many sellers made at least one sale in each month of 2018, excluding canceled and unavailable orders?
+  question: "For each month of 2018 that had sales, how many distinct sellers made at least one sale, excluding canceled and unavailable orders?"
   gold_sql: |
     SELECT DATE_TRUNC('month', o.order_purchase_timestamp) AS month, COUNT(DISTINCT oi.seller_id)
     FROM order_items oi
@@ -1372,7 +1372,7 @@ questions:
   language: en
 - id: q098
   split: dev
-  question: Which quarter of 2017 had the highest revenue?
+  question: "Which quarter of 2017 (as a number from 1 to 4) had the highest revenue?"
   gold_sql: |
     SELECT EXTRACT(QUARTER FROM o.order_purchase_timestamp)::int AS quarter
     FROM order_items oi
