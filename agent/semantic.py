@@ -101,15 +101,30 @@ def format_metric(metric: dict) -> str:
 
 # ---------- Main formatters ----------
 
-def format_for_prompt(layer: dict) -> str:
-    """Turn the whole semantic layer into compact text for the LLM prompt."""
+def format_for_prompt(layer: dict, tables: list[str] | None = None) -> str:
+    """Turn the semantic layer into compact text for the LLM prompt.
+
+    tables=None -> everything. Otherwise only those tables, the relationships
+    between them, and the metrics whose tables are all included.
+    """
+    keep = set(tables) if tables else {t["name"] for t in layer["tables"]}
+
+    selected_tables = [t for t in layer["tables"] if t["name"] in keep]
+    selected_rels = [
+        r for r in layer["relationships"]
+        if r["from"].split(".")[0] in keep and r["to"].split(".")[0] in keep
+    ]
+    selected_metrics = [m for m in layer["metrics"] if set(m.get("tables", [])) <= keep]
+
     sections = [
         format_overview(layer["database"]),
-        "## Tables\n" + "\n\n".join(format_table(t) for t in layer["tables"]),
-        "## Relationships\n" + "\n".join(format_relationship(r) for r in layer["relationships"]),
-        "## Metrics\n" + "\n".join(format_metric(m) for m in layer["metrics"]),
-        "## Rules\n" + "\n".join(f"- {r}" for r in layer["rules"]),
+        "## Tables\n" + "\n\n".join(format_table(t) for t in selected_tables),
     ]
+    if selected_rels:
+        sections.append("## Relationships\n" + "\n".join(format_relationship(r) for r in selected_rels))
+    if selected_metrics:
+        sections.append("## Metrics\n" + "\n".join(format_metric(m) for m in selected_metrics))
+    sections.append("## Rules\n" + "\n".join(f"- {r}" for r in layer["rules"]))
     if layer.get("known_issues"):
         sections.append("## Known issues\n" + "\n".join(f"- {i}" for i in layer["known_issues"]))
     return "\n\n".join(sections)

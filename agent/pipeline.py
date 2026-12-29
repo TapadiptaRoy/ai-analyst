@@ -1,7 +1,7 @@
-"""Question -> SQL -> guard -> database. No printing; returns a result object."""
+"""Question -> (schema linking) -> SQL -> guard -> database. Returns a result object."""
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 
 import pandas as pd
@@ -10,6 +10,7 @@ from openai import OpenAIError
 from agent.db import QueryError, run_query
 from agent.llm import LLMError, generate_sql
 from agent.prompts import build_system_prompt
+from agent.schema_linker import link
 from agent.semantic import format_for_prompt, format_schema_only, load_semantic_layer
 from agent.sql_guard import UnsafeSQLError, allowed_tables_from_layer, validate_sql
 
@@ -23,8 +24,10 @@ class PipelineResult:
     df: pd.DataFrame | None = None
     error: str | None = None
     error_stage: str | None = None  # "llm" | "no_answer" | "guard" | "db"
+    linked_tables: list[str] = field(default_factory=list)
     input_tokens: int = 0
     output_tokens: int = 0
+    link_ms: float = 0.0
     llm_ms: float = 0.0
     db_ms: float = 0.0
 
@@ -33,21 +36,36 @@ class PipelineResult:
         return self.error is None and self.df is not None
 
 
+@lru_cache(maxsize=1)
+def _layer() -> dict:
+    return load_semantic_layer()
+
+
+@lru_cache(maxsize=1)
+def _allowed_tables() -> frozenset[str]:
+    return frozenset(allowed_tables_from_layer(_layer()))
+
+
 @lru_cache(maxsize=2)
-def _context(use_semantic: bool = True) -> tuple[str, frozenset[str]]:
-    """Load the semantic layer once per mode and reuse it for every question.
-
-    use_semantic=False gives the model table and column names only (for the ablation run).
-    """
-    layer = load_semantic_layer()
-    context_text = format_for_prompt(layer) if use_semantic else format_schema_only(layer)
-    prompt = build_system_prompt(context_text)
-    return prompt, frozenset(allowed_tables_from_layer(layer))
+def _full_prompt(use_semantic: bool) -> str:
+    """Prompt with every table (cached): full semantic layer, or names only."""
+    layer = _layer()
+    context = format_for_prompt(layer) if use_semantic else format_schema_only(layer)
+    return build_system_prompt(context)
 
 
-def run_pipeline(question: str, use_semantic: bool = True) -> PipelineResult:
+def run_pipeline(question: str, use_semantic: bool = True, use_linking: bool = False) -> PipelineResult:
     result = PipelineResult(question=question)
-    system_prompt, allowed_tables = _context(use_semantic)
+
+    # 0. Build the prompt (per question when linking)
+    if use_semantic and use_linking:
+        start = time.perf_counter()
+        linked = link(question)
+        result.link_ms = round((time.perf_counter() - start) * 1000, 1)
+        result.linked_tables = linked.tables
+        system_prompt = build_system_prompt(format_for_prompt(_layer(), tables=linked.tables))
+    else:
+        system_prompt = _full_prompt(use_semantic)
 
     # 1. LLM: question -> SQL
     start = time.perf_counter()
@@ -67,9 +85,9 @@ def run_pipeline(question: str, use_semantic: bool = True) -> PipelineResult:
         result.error, result.error_stage = result.explanation or "Model returned no SQL.", "no_answer"
         return result
 
-    # 3. Guard
+    # 3. Guard (always checks against ALL known tables)
     try:
-        result.safe_sql = validate_sql(result.sql, set(allowed_tables))
+        result.safe_sql = validate_sql(result.sql, set(_allowed_tables()))
     except UnsafeSQLError as e:
         result.error, result.error_stage = str(e), "guard"
         return result
