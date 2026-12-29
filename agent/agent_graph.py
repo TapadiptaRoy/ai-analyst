@@ -1,0 +1,270 @@
+"""Self-correcting text-to-SQL agent (LangGraph).
+
+    START -> link -> generate -> guard -> execute -> check -> END
+                        ^          |         |         |
+                        +-- fix <--+---------+---------+   (max MAX_ATTEMPTS SQL attempts)
+
+The LLM is called again ONLY when there is a real signal:
+  - the guard rejected the SQL
+  - the database returned an error
+  - the result looks suspicious (cheap checks in code, at most once)
+
+run_agent() returns the same PipelineResult as run_pipeline(), so the CLI and eval work unchanged.
+"""
+
+import time
+from typing import TypedDict
+
+import pandas as pd
+from langgraph.graph import END, START, StateGraph
+from openai import OpenAIError
+
+from agent.db import QueryError, run_query
+from agent.llm import LLMError, generate_sql
+from agent.pipeline import PipelineResult, _allowed_tables, _full_prompt, _layer
+from agent.prompts import build_system_prompt
+from agent.schema_linker import link
+from agent.semantic import format_for_prompt
+from agent.sql_guard import UnsafeSQLError, validate_sql
+
+MAX_ATTEMPTS = 3        # SQL attempts in total (1 first try + 2 fixes)
+MAX_CHECK_RETRIES = 1   # retries triggered by a suspicious (but valid) result
+
+MONEY_WORDS = ("revenue", "price", "value", "amount", "paid", "sales", "gmv", "freight", "aov")
+
+
+class AgentState(TypedDict, total=False):
+    # input
+    question: str
+    use_linking: bool
+    # context
+    linked_tables: list[str]
+    system_prompt: str
+    # current attempt
+    sql: str
+    explanation: str
+    safe_sql: str
+    df: pd.DataFrame | None
+    error: str | None
+    error_stage: str | None
+    # correction loop
+    attempts: int
+    check_retries: int
+    feedback: str | None
+    corrections: list[str]          # what triggered each retry ("guard: ...", "db: ...", "check: ...")
+    last_good: dict | None          # last result that ran fine, kept in case a retry fails
+    # bookkeeping
+    input_tokens: int
+    output_tokens: int
+    link_ms: float
+    llm_ms: float
+    db_ms: float
+
+
+# ---------- Nodes ----------
+
+def link_node(state: AgentState) -> dict:
+    if not state.get("use_linking"):
+        return {"system_prompt": _full_prompt(True), "linked_tables": []}
+    start = time.perf_counter()
+    linked = link(state["question"])
+    prompt = build_system_prompt(format_for_prompt(_layer(), tables=linked.tables))
+    return {
+        "system_prompt": prompt,
+        "linked_tables": linked.tables,
+        "link_ms": round((time.perf_counter() - start) * 1000, 1),
+    }
+
+
+def _user_message(state: AgentState) -> str:
+    """First attempt: just the question. A fix: question + previous SQL + what went wrong."""
+    if not state.get("feedback"):
+        return state["question"]
+    return (
+        f"Question: {state['question']}\n\n"
+        f"Your previous SQL:\n{state.get('sql', '')}\n\n"
+        f"Problem: {state['feedback']}\n\n"
+        "Write a corrected query that answers the question. "
+        "If the previous result was actually correct, return the same query."
+    )
+
+
+def generate_node(state: AgentState) -> dict:
+    start = time.perf_counter()
+    try:
+        out = generate_sql(_user_message(state), state["system_prompt"])
+    except (LLMError, OpenAIError) as e:
+        return {"error": str(e), "error_stage": "llm"}
+
+    update = {
+        "attempts": state.get("attempts", 0) + 1,
+        "sql": out.result.sql,
+        "explanation": out.result.explanation,
+        "input_tokens": state.get("input_tokens", 0) + out.input_tokens,
+        "output_tokens": state.get("output_tokens", 0) + out.output_tokens,
+        "llm_ms": state.get("llm_ms", 0.0) + round((time.perf_counter() - start) * 1000, 1),
+        "error": None,
+        "error_stage": None,
+        "df": None,
+        "safe_sql": "",
+    }
+    if not out.result.sql.strip():
+        update["error"] = out.result.explanation or "Model returned no SQL."
+        update["error_stage"] = "no_answer"
+    return update
+
+
+def guard_node(state: AgentState) -> dict:
+    try:
+        return {"safe_sql": validate_sql(state["sql"], set(_allowed_tables()))}
+    except UnsafeSQLError as e:
+        msg = str(e)
+        return {
+            "error": msg,
+            "error_stage": "guard",
+            "feedback": f"The SQL was rejected by the safety check: {msg}",
+            "corrections": state.get("corrections", []) + [f"guard: {msg}"],
+        }
+
+
+def execute_node(state: AgentState) -> dict:
+    try:
+        q = run_query(state["safe_sql"])
+    except QueryError as e:
+        msg = str(e).splitlines()[0]
+        return {
+            "error": msg,
+            "error_stage": "db",
+            "feedback": f"The database returned an error: {msg}",
+            "corrections": state.get("corrections", []) + [f"db: {msg}"],
+        }
+    return {
+        "df": q.df,
+        "db_ms": state.get("db_ms", 0.0) + q.elapsed_ms,
+        "last_good": {"df": q.df, "sql": state["sql"], "safe_sql": state["safe_sql"],
+                      "explanation": state.get("explanation", "")},
+    }
+
+
+def suspicious_reason(df: pd.DataFrame) -> str | None:
+    """Cheap sanity checks on a result. Returns a reason, or None if it looks fine."""
+    if df is None or df.empty:
+        return ("The query returned 0 rows. Check the filters: dates must fall within 2016-09 to 2018-10, "
+                "status values are lowercase (e.g. 'delivered'), and category names may be Portuguese.")
+    if df.isna().all().all():
+        return "Every value in the result is NULL. A filter probably matched nothing, or a join dropped all rows."
+    for col in df.columns:
+        if any(w in str(col).lower() for w in MONEY_WORDS):
+            values = pd.to_numeric(df[col], errors="coerce")
+            if (values < 0).any():
+                return f"Column '{col}' contains negative money values, which should not happen in this data."
+    return None
+
+
+def check_node(state: AgentState) -> dict:
+    reason = suspicious_reason(state.get("df"))
+    if reason is None:
+        return {"feedback": None}
+    return {
+        "feedback": f"The query ran, but the result looks wrong. {reason}",
+        "check_retries": state.get("check_retries", 0) + 1,
+        "corrections": state.get("corrections", []) + [f"check: {reason}"],
+    }
+
+
+# ---------- Routers (conditional edges) ----------
+
+def after_generate(state: AgentState) -> str:
+    return END if state.get("error") else "guard"
+
+
+def _retry_or_end(state: AgentState) -> str:
+    return "generate" if state.get("attempts", 0) < MAX_ATTEMPTS else END
+
+
+def after_guard(state: AgentState) -> str:
+    return _retry_or_end(state) if state.get("error") else "execute"
+
+
+def after_execute(state: AgentState) -> str:
+    return _retry_or_end(state) if state.get("error") else "check"
+
+
+def after_check(state: AgentState) -> str:
+    suspicious = state.get("feedback") is not None
+    if suspicious and state.get("check_retries", 0) <= MAX_CHECK_RETRIES:
+        return _retry_or_end(state)
+    return END
+
+
+# ---------- Graph ----------
+
+def build_graph():
+    g = StateGraph(AgentState)
+    g.add_node("link", link_node)
+    g.add_node("generate", generate_node)
+    g.add_node("guard", guard_node)
+    g.add_node("execute", execute_node)
+    g.add_node("check", check_node)
+
+    g.add_edge(START, "link")
+    g.add_edge("link", "generate")
+    g.add_conditional_edges("generate", after_generate, ["guard", END])
+    g.add_conditional_edges("guard", after_guard, ["generate", "execute", END])
+    g.add_conditional_edges("execute", after_execute, ["generate", "check", END])
+    g.add_conditional_edges("check", after_check, ["generate", END])
+    return g.compile()
+
+
+_APP = None
+
+
+def _app():
+    global _APP
+    if _APP is None:
+        _APP = build_graph()
+    return _APP
+
+
+# ---------- Public ----------
+
+def run_agent(question: str, use_linking: bool = True) -> PipelineResult:
+    state = _app().invoke({"question": question, "use_linking": use_linking})
+
+    # A retry failed, but an earlier attempt ran fine: return that earlier result
+    last_good = state.get("last_good")
+    if state.get("error") and last_good:
+        state.update(last_good)
+        state["error"] = state["error_stage"] = None
+
+    return PipelineResult(
+        question=question,
+        sql=state.get("sql", ""),
+        safe_sql=state.get("safe_sql", ""),
+        explanation=state.get("explanation", ""),
+        df=state.get("df"),
+        error=state.get("error"),
+        error_stage=state.get("error_stage"),
+        linked_tables=state.get("linked_tables", []),
+        input_tokens=state.get("input_tokens", 0),
+        output_tokens=state.get("output_tokens", 0),
+        link_ms=state.get("link_ms", 0.0),
+        llm_ms=state.get("llm_ms", 0.0),
+        db_ms=state.get("db_ms", 0.0),
+        attempts=state.get("attempts", 0),
+        corrections=state.get("corrections", []),
+    )
+
+
+if __name__ == "__main__":
+    for q in [
+        "What was the total revenue in 2017?",
+        "What is the average order value for each customer state?",
+        "How many orders were placed in March 2020?",   # outside the data: tests the 0-rows check
+    ]:
+        r = run_agent(q)
+        print(f"\nQ: {q}")
+        print(f"   attempts: {r.attempts}   corrections: {r.corrections}")
+        print(f"   error: {r.error_stage} {r.error or ''}")
+        if r.df is not None:
+            print(r.df.head(5).to_string(index=False))

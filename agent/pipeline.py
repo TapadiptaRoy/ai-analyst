@@ -25,6 +25,8 @@ class PipelineResult:
     error: str | None = None
     error_stage: str | None = None  # "llm" | "no_answer" | "guard" | "db"
     linked_tables: list[str] = field(default_factory=list)
+    attempts: int = 1                 # SQL attempts (the agent may retry)
+    corrections: list[str] = field(default_factory=list)  # what triggered each retry
     input_tokens: int = 0
     output_tokens: int = 0
     link_ms: float = 0.0
