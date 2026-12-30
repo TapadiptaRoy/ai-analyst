@@ -25,3 +25,6 @@ QUERY_TIMEOUT_S = int(os.getenv("QUERY_TIMEOUT_S", "10"))
 #embedding settings
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")
 EMBEDDING_DIM = 1536
+
+# LLM-as-judge (ideally a stronger model than the one writing answers)
+JUDGE_MODEL = os.getenv("JUDGE_MODEL", OPENAI_MODEL)
