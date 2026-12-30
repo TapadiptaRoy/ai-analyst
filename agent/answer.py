@@ -1,0 +1,64 @@
+"""Turn a result table into a short plain-language answer (one small LLM call)."""
+
+from dataclasses import dataclass
+
+import pandas as pd
+
+from agent.config import OPENAI_MODEL
+from agent.llm import client
+
+PREVIEW_ROWS = 20
+
+ANSWER_SYSTEM_PROMPT = """\
+You explain database query results to business users of an e-commerce company (Olist, Brazil).
+
+Rules:
+- Use ONLY numbers and names that appear in the result table. Never invent, estimate or extrapolate.
+- 1 to 3 short sentences, plain business language. No SQL, no column names in snake_case.
+- Money is in Brazilian reais: write it as R$ (e.g. R$ 6.11M or R$ 1,234.50).
+- Mention important assumptions from the query explanation (e.g. canceled orders excluded, date range).
+- If the table has more rows than shown, describe the top rows and say it is a preview.
+- If the result is empty, say that no matching data was found.
+- If the table has more than 5 rows, summarise the pattern (highest, lowest, trend) instead of listing every row.
+"""
+
+
+@dataclass
+class Answer:
+    text: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+def _table_preview(df: pd.DataFrame) -> str:
+    shown = df.head(PREVIEW_ROWS)
+    text = shown.to_string(index=False)
+    if len(df) > PREVIEW_ROWS:
+        text += f"\n... ({len(df)} rows in total; first {PREVIEW_ROWS} shown)"
+    return text
+
+
+def write_answer(question: str, df: pd.DataFrame | None, explanation: str = "") -> Answer:
+    if df is None:
+        return Answer(text="")
+    if df.empty:
+        return Answer(text="No matching data was found for this question.")
+
+    user_message = (
+        f"Question: {question}\n\n"
+        f"How the query answered it: {explanation or 'n/a'}\n\n"
+        f"Result table ({len(df)} rows):\n{_table_preview(df)}"
+    )
+    response = client.responses.create(
+        model=OPENAI_MODEL,
+        input=[
+            {"role": "system", "content": ANSWER_SYSTEM_PROMPT},
+            {"role": "user", "content": user_message},
+        ],
+    )
+    usage = response.usage
+    return Answer(
+        text=(response.output_text or "").strip(),
+        input_tokens=usage.input_tokens if usage else 0,
+        output_tokens=usage.output_tokens if usage else 0,
+    )

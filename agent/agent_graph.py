@@ -19,6 +19,8 @@ import pandas as pd
 from langgraph.graph import END, START, StateGraph
 from openai import OpenAIError
 
+from agent.answer import write_answer
+from agent.charts import chart_json
 from agent.db import QueryError, run_query
 from agent.llm import LLMError, generate_sql
 from agent.pipeline import PipelineResult, _allowed_tables, _full_prompt, _layer
@@ -228,7 +230,8 @@ def _app():
 
 # ---------- Public ----------
 
-def run_agent(question: str, use_linking: bool = True) -> PipelineResult:
+def run_agent(question: str, use_linking: bool = True, with_answer: bool = True) -> PipelineResult:
+    """Run the agent. with_answer=False skips the answer text and chart (used by the SQL eval to save cost)."""
     state = _app().invoke({"question": question, "use_linking": use_linking})
 
     # A retry failed, but an earlier attempt ran fine: return that earlier result
@@ -237,7 +240,7 @@ def run_agent(question: str, use_linking: bool = True) -> PipelineResult:
         state.update(last_good)
         state["error"] = state["error_stage"] = None
 
-    return PipelineResult(
+    result = PipelineResult(
         question=question,
         sql=state.get("sql", ""),
         safe_sql=state.get("safe_sql", ""),
@@ -255,16 +258,38 @@ def run_agent(question: str, use_linking: bool = True) -> PipelineResult:
         corrections=state.get("corrections", []),
     )
 
+    if with_answer:
+        _add_answer_and_chart(result)
+    return result
+
+
+def _add_answer_and_chart(result: PipelineResult) -> None:
+    """Plain-language answer (1 small LLM call) + rule-based chart (no LLM)."""
+    if result.error:
+        # refused or failed: explain instead of answering
+        if result.error_stage == "no_answer":
+            result.answer = result.error
+        else:
+            result.answer = "I couldn't answer this reliably. The last query failed with: " + result.error.splitlines()[0]
+        return
+    try:
+        ans = write_answer(result.question, result.df, result.explanation)
+        result.answer = ans.text
+        result.input_tokens += ans.input_tokens
+        result.output_tokens += ans.output_tokens
+    except (LLMError, OpenAIError) as e:
+        result.answer = f"(Answer text unavailable: {e})"
+    result.chart_json = chart_json(result.df)
+
 
 if __name__ == "__main__":
     for q in [
         "What was the total revenue in 2017?",
-        "What is the average order value for each customer state?",
-        "How many orders were placed in March 2020?",   # outside the data: tests the 0-rows check
+        "What was the monthly revenue in 2018?",
+        "Top 5 product categories by revenue",
+        "How many orders were placed in March 2020?",
     ]:
         r = run_agent(q)
         print(f"\nQ: {q}")
-        print(f"   attempts: {r.attempts}   corrections: {r.corrections}")
-        print(f"   error: {r.error_stage} {r.error or ''}")
-        if r.df is not None:
-            print(r.df.head(5).to_string(index=False))
+        print(f"   answer:   {r.answer}")
+        print(f"   attempts: {r.attempts}   chart: {'yes' if r.chart_json else 'no'}")

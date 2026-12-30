@@ -1,17 +1,33 @@
-"""Ask questions in the terminal: uv run python -m agent.cli"""
+"""Ask questions in the terminal: uv run python -m agent.cli
+
+Uses the self-correcting agent. Charts are saved to outputs/chart_<n>.html (open them in a browser).
+"""
+
+from pathlib import Path
 
 import pandas as pd
+import plotly.io as pio
 
-from agent.pipeline import run_pipeline
+from agent.agent_graph import run_agent
+from agent.config import ROOT
 
 pd.set_option("display.max_columns", None)
 pd.set_option("display.width", 160)
 
-PREVIEW_ROWS = 20
+PREVIEW_ROWS = 15
+OUTPUT_DIR = ROOT / "outputs"
+
+
+def save_chart(chart_json: str, n: int) -> Path:
+    OUTPUT_DIR.mkdir(exist_ok=True)
+    path = OUTPUT_DIR / f"chart_{n}.html"
+    pio.from_json(chart_json).write_html(path, include_plotlyjs="cdn")
+    return path
 
 
 def main() -> None:
-    print("AI Analyst (text-to-SQL). Type 'exit' to quit.\n")
+    print("AI Analyst. Type 'exit' to quit.\n")
+    n = 0
     while True:
         try:
             question = input("Question> ").strip()
@@ -22,22 +38,27 @@ def main() -> None:
         if question.lower() in {"exit", "quit"}:
             break
 
-        r = run_pipeline(question)
+        n += 1
+        r = run_agent(question)
 
-        if r.sql:
-            print("\nSQL:\n" + (r.safe_sql or r.sql))
-        if r.explanation:
-            print("\nExplanation:", r.explanation)
+        print(f"\nAnswer: {r.answer}")
 
-        if r.error:
-            print(f"\n[{r.error_stage}] {r.error.splitlines()[0]}")
-        else:
-            print(f"\nResult ({len(r.df):,} rows):")
+        if r.df is not None and not r.error:
+            print(f"\nData ({len(r.df):,} rows):")
             print(r.df.head(PREVIEW_ROWS).to_string(index=False))
+            if len(r.df) > PREVIEW_ROWS:
+                print(f"... {len(r.df) - PREVIEW_ROWS} more rows")
 
+        if r.chart_json:
+            print(f"\nChart saved: {save_chart(r.chart_json, n)}")
+
+        if r.safe_sql or r.sql:
+            print("\nSQL:\n" + (r.safe_sql or r.sql))
+
+        retries = f" | retries {r.attempts - 1}" if r.attempts > 1 else ""
         print(
             f"\nLLM {r.llm_ms:.0f} ms | DB {r.db_ms:.0f} ms | "
-            f"tokens in/out {r.input_tokens}/{r.output_tokens}\n"
+            f"tokens in/out {r.input_tokens}/{r.output_tokens}{retries}\n"
             + "-" * 60
         )
 

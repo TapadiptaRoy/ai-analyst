@@ -27,6 +27,8 @@ class PipelineResult:
     linked_tables: list[str] = field(default_factory=list)
     attempts: int = 1                 # SQL attempts (the agent may retry)
     corrections: list[str] = field(default_factory=list)  # what triggered each retry
+    answer: str = ""                  # plain-language answer for the user
+    chart_json: str | None = None     # Plotly chart as JSON, or None
     input_tokens: int = 0
     output_tokens: int = 0
     link_ms: float = 0.0

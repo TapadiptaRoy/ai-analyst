@@ -48,7 +48,7 @@ def run(questions: list[dict], use_semantic: bool, use_linking: bool, use_agent:
     total = len(questions)
     for i, q in enumerate(questions, start=1):
         if use_agent:
-            result = run_agent(q["question"], use_linking=use_linking)
+            result = run_agent(q["question"], use_linking=use_linking, with_answer=False)
         else:
             result = run_pipeline(q["question"], use_semantic=use_semantic, use_linking=use_linking)
         s = score(q, result)
