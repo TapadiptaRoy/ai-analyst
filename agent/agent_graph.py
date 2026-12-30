@@ -13,6 +13,7 @@ run_agent() returns the same PipelineResult as run_pipeline(), so the CLI and ev
 """
 
 import time
+from collections.abc import Callable
 from typing import TypedDict
 
 import pandas as pd
@@ -230,9 +231,48 @@ def _app():
 
 # ---------- Public ----------
 
-def run_agent(question: str, use_linking: bool = True, with_answer: bool = True) -> PipelineResult:
-    """Run the agent. with_answer=False skips the answer text and chart (used by the SQL eval to save cost)."""
-    state = _app().invoke({"question": question, "use_linking": use_linking})
+def _step_detail(node: str, update: dict, state: dict) -> str:
+    """Short human-readable description of a finished step (for live progress)."""
+    if node == "link":
+        tables = update.get("linked_tables") or []
+        return "using all tables" if not tables else ", ".join(tables)
+    if node == "generate":
+        if update.get("error_stage") == "no_answer":
+            return "the question can't be answered from this data"
+        if update.get("error"):
+            return "LLM error"
+        return f"attempt {update.get('attempts', state.get('attempts', 1))}"
+    if node == "guard":
+        return f"rejected: {update['error']}" if update.get("error") else "passed"
+    if node == "execute":
+        if update.get("error"):
+            return f"database error: {update['error']}"
+        df = update.get("df")
+        return f"{0 if df is None else len(df)} rows"
+    if node == "check":
+        return "result looks fine" if update.get("feedback") is None else "result looks suspicious, retrying"
+    return ""
+
+
+def run_agent(
+    question: str,
+    use_linking: bool = True,
+    with_answer: bool = True,
+    on_step: Callable[[str, str], None] | None = None,
+) -> PipelineResult:
+    """Run the agent.
+
+    with_answer=False skips the answer text and chart (used by the SQL eval to save cost).
+    on_step(step, detail) is called after every step, for live progress (used by the streaming API).
+    """
+    initial = {"question": question, "use_linking": use_linking}
+    state: dict = dict(initial)
+    for chunk in _app().stream(initial, stream_mode="updates"):
+        for node, update in chunk.items():
+            update = update or {}
+            state.update(update)
+            if on_step:
+                on_step(node, _step_detail(node, update, state))
 
     # A retry failed, but an earlier attempt ran fine: return that earlier result
     last_good = state.get("last_good")
@@ -259,6 +299,8 @@ def run_agent(question: str, use_linking: bool = True, with_answer: bool = True)
     )
 
     if with_answer:
+        if on_step and not result.error:
+            on_step("answer", "writing the answer")
         _add_answer_and_chart(result)
     return result
 

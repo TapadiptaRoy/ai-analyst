@@ -88,7 +88,14 @@ def make_chart(df: pd.DataFrame | None) -> go.Figure | None:
         else:
             fig = px.bar(data, x=x, y=y, title=title, labels=labels)
 
-    fig.update_layout(template="plotly_white", margin=dict(l=40, r=20, t=60, b=40))
+    fig.update_layout(
+        template="none",                    # no embedded theme (keeps the JSON small)
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+        margin=dict(l=40, r=20, t=60, b=40),
+    )
+    fig.update_xaxes(showgrid=True, gridcolor="#EBF0F8")
+    fig.update_yaxes(showgrid=True, gridcolor="#EBF0F8")
     return fig
 
 

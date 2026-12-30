@@ -3,8 +3,14 @@
 Run from the project root:
     uv run uvicorn api.main:app --reload
 Then open http://localhost:8000/docs
+
+Endpoints:
+    GET  /health                 app + database status
+    POST /ask                    full answer as one JSON response
+    GET  /ask/stream?question=   live progress as Server-Sent Events, then the full answer
 """
 
+import asyncio
 import json
 import math
 import os
@@ -13,9 +19,10 @@ from datetime import date, datetime
 from decimal import Decimal
 
 import pandas as pd
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
@@ -118,3 +125,59 @@ async def ask(request: Request, body: AskRequest) -> AskResponse:
     start = time.perf_counter()
     result = await run_in_threadpool(run_agent, body.question)
     return to_response(result, (time.perf_counter() - start) * 1000)
+
+
+def _sse(event: str, data: dict) -> str:
+    """One Server-Sent Event."""
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@app.get("/ask/stream")
+@limiter.limit(RATE_LIMIT)
+async def ask_stream(
+    request: Request,
+    question: str = Query(..., min_length=3, max_length=500, description="Your question in plain English"),
+) -> StreamingResponse:
+    """Live progress: one 'step' event per agent step, then a 'result' event (same JSON as /ask).
+
+    The agent runs in a worker thread; its on_step callback pushes events into a queue
+    that this async generator reads and sends to the browser.
+    """
+    question = question.strip()
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue = asyncio.Queue()
+
+    def on_step(step: str, detail: str) -> None:
+        loop.call_soon_threadsafe(queue.put_nowait, ("step", {"step": step, "detail": detail}))
+
+    async def worker() -> None:
+        start = time.perf_counter()
+        try:
+            result = await run_in_threadpool(run_agent, question, on_step=on_step)
+            response = to_response(result, (time.perf_counter() - start) * 1000)
+            await queue.put(("result", response.model_dump(mode="json")))
+        except Exception:  # noqa: BLE001 - report a clean error to the client
+            await queue.put(("error", {"message": "Something went wrong while answering. Please try again."}))
+        finally:
+            await queue.put(None)  # end of stream
+
+    task = asyncio.create_task(worker())
+
+    async def events():
+        try:
+            yield _sse("start", {"question": question})
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                kind, data = item
+                yield _sse(kind, data)
+        finally:
+            if not task.done():
+                task.cancel()
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
