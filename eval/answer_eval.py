@@ -29,25 +29,26 @@ from agent.agent_graph import run_agent
 from agent.answer import _table_preview
 from agent.config import JUDGE_MODEL
 from agent.llm import client
+from agent.prompts import business_context
 from eval.scorer import score
 
 EVAL_DIR = Path(__file__).resolve().parent
 QUESTIONS_PATH = EVAL_DIR / "questions.yaml"
 RUNS_DIR = EVAL_DIR / "runs"
 
-JUDGE_SYSTEM_PROMPT = """\
+JUDGE_SYSTEM_PROMPT_TEMPLATE = """\
 You are a strict reviewer of answers written for business users about a database query result.
 
 Context you may treat as known (it is not an unsupported claim):
-- The data belongs to Olist, a Brazilian e-commerce marketplace.
-- All money values are in Brazilian reais (R$ / BRL).
+- The data belongs to {company} ({business}).
+- All money values are in {currency_name} ({currency_symbol}).
 - The user sees the full result table (and a chart when useful) next to the answer.
 
 You get: the user's question, how the query answered it, the result table (possibly a preview),
 and the written answer. Judge the ANSWER only, using the table as the single source of truth.
 
 faithful = true only if EVERY number, name and claim in the answer is supported by the table or by
-the query explanation. Allowed: rounding and formatting (R$ 6.11M for 6108492.27, "about 97%"),
+the query explanation. Allowed: rounding and formatting ({currency_symbol} 6.11M for 6108492.27, "about 97%"),
 restating assumptions from the explanation, describing which row is highest/lowest if the table shows it.
 Not allowed: numbers not in the table, wrong numbers, invented causes or reasons, trends the table
 does not show, or facts from outside the data.
@@ -80,7 +81,7 @@ def judge(question: str, explanation: str, table: str, answer: str) -> JudgeVerd
     response = client.responses.parse(
         model=JUDGE_MODEL,
         input=[
-            {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
+            {"role": "system", "content": JUDGE_SYSTEM_PROMPT_TEMPLATE.format(**business_context())},
             {"role": "user", "content": user_message},
         ],
         text_format=JudgeVerdict,

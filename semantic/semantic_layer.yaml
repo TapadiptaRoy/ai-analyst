@@ -1,5 +1,9 @@
 database:
   name: olist
+  company: Olist
+  business: Brazilian e-commerce marketplace
+  currency_name: Brazilian reais
+  currency_symbol: R$
   dialect: postgresql
   description: >
     Orders from Olist, a Brazilian e-commerce marketplace that connects small

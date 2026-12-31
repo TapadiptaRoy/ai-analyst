@@ -6,21 +6,27 @@ import pandas as pd
 
 from agent.config import OPENAI_MODEL
 from agent.llm import client
+from agent.prompts import business_context
 
 PREVIEW_ROWS = 20
 
-ANSWER_SYSTEM_PROMPT = """\
-You explain database query results to business users of an e-commerce company (Olist, Brazil).
+ANSWER_SYSTEM_PROMPT_TEMPLATE = """\
+You explain database query results to business users of {company} ({business}).
 
 Rules:
 - Use ONLY numbers and names that appear in the result table. Never invent, estimate or extrapolate.
+- You may repeat details stated in the question itself (years, names, categories).
 - 1 to 3 short sentences, plain business language. No SQL, no column names in snake_case.
-- Money is in Brazilian reais: write it as R$ (e.g. R$ 6.11M or R$ 1,234.50).
+- Money is in {currency_name}: write it as {currency_symbol} (e.g. {currency_symbol} 6.11M or {currency_symbol} 1,234.50).
 - Mention important assumptions from the query explanation (e.g. canceled orders excluded, date range).
+- If the table has more than 5 rows, summarise the pattern (highest, lowest, trend) instead of listing every row.
 - If the table has more rows than shown, describe the top rows and say it is a preview.
 - If the result is empty, say that no matching data was found.
-- If the table has more than 5 rows, summarise the pattern (highest, lowest, trend) instead of listing every row.
 """
+
+
+def answer_system_prompt() -> str:
+    return ANSWER_SYSTEM_PROMPT_TEMPLATE.format(**business_context())
 
 
 @dataclass
@@ -52,7 +58,7 @@ def write_answer(question: str, df: pd.DataFrame | None, explanation: str = "") 
     response = client.responses.create(
         model=OPENAI_MODEL,
         input=[
-            {"role": "system", "content": ANSWER_SYSTEM_PROMPT},
+            {"role": "system", "content": answer_system_prompt()},
             {"role": "user", "content": user_message},
         ],
     )
