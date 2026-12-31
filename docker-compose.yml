@@ -19,5 +19,20 @@ services:
       retries: 10
     restart: unless-stopped
 
+  api:
+    build: .
+    container_name: ai-analyst-api
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db          # inside Compose, the database is reached by its service name
+      POSTGRES_PORT: "5432"
+      CORS_ORIGINS: http://localhost:5173
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   pgdata:

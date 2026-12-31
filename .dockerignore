@@ -1,0 +1,23 @@
+# Never put secrets or local environments into the image
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.pyc
+.git/
+.gitignore
+
+# Not needed by the API
+data/
+notebooks/
+eval/
+tests/
+outputs/
+training/
+serving/
+db/
+frontend/
+*.md
+.pytest_cache/
+.ruff_cache/
