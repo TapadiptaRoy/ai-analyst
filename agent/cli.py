@@ -10,6 +10,7 @@ import plotly.io as pio
 
 from agent.agent_graph import run_agent
 from agent.config import ROOT
+from agent.tracing import get_client  # tracing
 
 pd.set_option("display.max_columns", None)
 pd.set_option("display.width", 160)
@@ -66,4 +67,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        get_client().flush()  # tracing: send any remaining traces before exiting

@@ -10,6 +10,7 @@ The LLM is called again ONLY when there is a real signal:
   - the result looks suspicious (cheap checks in code, at most once)
 
 run_agent() returns the same PipelineResult as run_pipeline(), so the CLI and eval work unchanged.
+Each run_agent() call is one Langfuse trace ("ask"); every node is a child span.
 """
 
 import time
@@ -29,6 +30,7 @@ from agent.prompts import build_system_prompt
 from agent.schema_linker import link
 from agent.semantic import format_for_prompt
 from agent.sql_guard import UnsafeSQLError, validate_sql
+from agent.tracing import get_client, observe, propagate_attributes, trace_summary  # tracing
 
 MAX_ATTEMPTS = 3        # SQL attempts in total (1 first try + 2 fixes)
 MAX_CHECK_RETRIES = 1   # retries triggered by a suspicious (but valid) result
@@ -65,7 +67,9 @@ class AgentState(TypedDict, total=False):
 
 
 # ---------- Nodes ----------
+# capture_input/output=False: the state holds DataFrames, which we don't send to Langfuse.
 
+@observe(name="link", capture_input=False, capture_output=False)  # tracing
 def link_node(state: AgentState) -> dict:
     if not state.get("use_linking"):
         return {"system_prompt": _full_prompt(True), "linked_tables": []}
@@ -92,6 +96,7 @@ def _user_message(state: AgentState) -> str:
     )
 
 
+@observe(name="generate_sql", capture_input=False, capture_output=False)  # tracing
 def generate_node(state: AgentState) -> dict:
     start = time.perf_counter()
     try:
@@ -117,6 +122,7 @@ def generate_node(state: AgentState) -> dict:
     return update
 
 
+@observe(name="guard", capture_input=False, capture_output=False)  # tracing
 def guard_node(state: AgentState) -> dict:
     try:
         return {"safe_sql": validate_sql(state["sql"], set(_allowed_tables()))}
@@ -130,6 +136,7 @@ def guard_node(state: AgentState) -> dict:
         }
 
 
+@observe(name="execute", capture_input=False, capture_output=False)  # tracing
 def execute_node(state: AgentState) -> dict:
     try:
         q = run_query(state["safe_sql"])
@@ -164,6 +171,7 @@ def suspicious_reason(df: pd.DataFrame) -> str | None:
     return None
 
 
+@observe(name="check", capture_input=False, capture_output=False)  # tracing
 def check_node(state: AgentState) -> dict:
     reason = suspicious_reason(state.get("df"))
     if reason is None:
@@ -254,7 +262,7 @@ def _step_detail(node: str, update: dict, state: dict) -> str:
     return ""
 
 
-def run_agent(
+def _run_agent_inner(  # tracing: was run_agent; body unchanged
     question: str,
     use_linking: bool = True,
     with_answer: bool = True,
@@ -305,6 +313,31 @@ def run_agent(
     return result
 
 
+@observe(name="ask", capture_input=False, capture_output=False)  # tracing
+def run_agent(
+    question: str,
+    use_linking: bool = True,
+    with_answer: bool = True,
+    on_step: Callable[[str, str], None] | None = None,
+) -> PipelineResult:
+    """Traced entry point: one Langfuse trace per question. Same arguments and result as before."""
+    with propagate_attributes(
+        trace_name="ask",
+        tags=["agent"],
+        metadata={"use_linking": str(use_linking)},
+    ):
+        result = _run_agent_inner(
+            question, use_linking=use_linking, with_answer=with_answer, on_step=on_step
+        )
+    summary = trace_summary(result)
+    get_client().update_current_span(
+        input={"question": question},
+        output={"answer": summary["answer"], "sql": summary["sql"]},
+        metadata=summary,
+    )
+    return result
+
+
 def _add_answer_and_chart(result: PipelineResult) -> None:
     """Plain-language answer (1 small LLM call) + rule-based chart (no LLM)."""
     if result.error:
@@ -335,3 +368,4 @@ if __name__ == "__main__":
         print(f"\nQ: {q}")
         print(f"   answer:   {r.answer}")
         print(f"   attempts: {r.attempts}   chart: {'yes' if r.chart_json else 'no'}")
+    get_client().flush()  # tracing: send traces before the script exits

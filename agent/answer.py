@@ -7,6 +7,7 @@ import pandas as pd
 from agent.config import OPENAI_MODEL
 from agent.llm import client
 from agent.prompts import business_context
+from agent.tracing import observe
 
 PREVIEW_ROWS = 20
 
@@ -43,7 +44,7 @@ def _table_preview(df: pd.DataFrame) -> str:
         text += f"\n... ({len(df)} rows in total; first {PREVIEW_ROWS} shown)"
     return text
 
-
+@observe(name="write_answer", capture_input=False)
 def write_answer(question: str, df: pd.DataFrame | None, explanation: str = "") -> Answer:
     if df is None:
         return Answer(text="")

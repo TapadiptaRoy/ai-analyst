@@ -1,6 +1,6 @@
 """Single LLM call: question -> SQL (structured output)."""
 
-from openai import OpenAI
+from langfuse.openai import OpenAI
 from pydantic import BaseModel
 
 from agent.config import OPENAI_API_KEY, OPENAI_MODEL
