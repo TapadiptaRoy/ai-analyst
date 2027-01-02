@@ -4,7 +4,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
-load_dotenv(ROOT / ".env")
+ENV_FILE = os.getenv("ENV_FILE", ".env")
+load_dotenv(ROOT / ENV_FILE)
 
 # LLM
 OPENAI_API_KEY = os.environ["OPENAI_API_KEY"]
@@ -28,3 +29,8 @@ EMBEDDING_DIM = 1536
 
 # LLM-as-judge (ideally a stronger model than the one writing answers)
 JUDGE_MODEL = os.getenv("JUDGE_MODEL", OPENAI_MODEL)
+
+POSTGRES_SSLMODE = os.getenv("POSTGRES_SSLMODE", "").strip()
+def ssl_connect_args() -> dict:
+    """Extra connection arguments for SSL. Empty locally, {'sslmode': 'require'} on Neon."""
+    return {"sslmode": POSTGRES_SSLMODE} if POSTGRES_SSLMODE else {}

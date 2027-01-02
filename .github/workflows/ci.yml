@@ -1,6 +1,4 @@
-# Continuous integration: runs on every push and pull request.
-# No secrets needed: tests use fakes, never OpenAI or a real database.
-
+# Continuous integration
 name: CI
 
 on:

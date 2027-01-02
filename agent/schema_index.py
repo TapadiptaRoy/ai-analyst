@@ -1,21 +1,22 @@
-
 """Build the schema-linking index: one card per table and metric, embedded into pgvector.
 
 Run from the project root (as admin), and again whenever the semantic layer changes:
+    uv run python -m agent.schema_index
+
+To build it on Neon instead of local Docker (PowerShell):
+    $env:ENV_FILE=".env.neon"
     uv run python -m agent.schema_index
 """
 
 import os
 
-from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
-from agent.config import EMBEDDING_DIM, ROOT
+# Importing agent.config loads the env file (ENV_FILE, default .env)
+from agent.config import EMBEDDING_DIM, ENV_FILE, ssl_connect_args
 from agent.embeddings import embed_texts
 from agent.semantic import load_semantic_layer
-
-load_dotenv(ROOT / ".env")
 
 # ---------- Admin connection (creates a table, so not the read-only user) ----------
 
@@ -27,7 +28,7 @@ admin_url = URL.create(
     port=int(os.getenv("POSTGRES_PORT", "5432")),
     database=os.environ["POSTGRES_DB"],
 )
-engine = create_engine(admin_url)
+engine = create_engine(admin_url, connect_args=ssl_connect_args())
 READONLY_USER = os.environ["READONLY_USER"]
 
 CREATE_SQL = f"""
@@ -105,6 +106,7 @@ INSERT_SQL = text(
 
 
 def main() -> None:
+    print(f"Using {ENV_FILE} -> host {admin_url.host}")
     layer = load_semantic_layer()
     cards = build_cards(layer)
     print(f"Embedding {len(cards)} cards...")

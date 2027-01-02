@@ -4,6 +4,10 @@ Load the Olist CSVs into Postgres.
 Run from the project root:
     uv run python db/load_data.py
 
+To load into Neon instead of local Docker (PowerShell):
+    $env:ENV_FILE=".env.neon"
+    uv run python db/load_data.py
+
 Safe to re-run: it empties all tables first, then reloads everything
 in a single transaction (all or nothing).
 """
@@ -20,7 +24,8 @@ from sqlalchemy.engine import URL
 
 ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
-load_dotenv(ROOT / ".env")
+ENV_FILE = os.getenv("ENV_FILE", ".env")
+load_dotenv(ROOT / ENV_FILE)
 
 url = URL.create(
     drivername="postgresql+psycopg",
@@ -30,7 +35,9 @@ url = URL.create(
     port=int(os.getenv("POSTGRES_PORT", "5432")),
     database=os.environ["POSTGRES_DB"],
 )
-engine = create_engine(url)
+SSLMODE = os.getenv("POSTGRES_SSLMODE", "").strip()
+engine = create_engine(url, connect_args={"sslmode": SSLMODE} if SSLMODE else {})
+print(f"Using {ENV_FILE} -> host {url.host}")
 
 # Parent tables first (foreign-key order)
 TABLE_ORDER = [
